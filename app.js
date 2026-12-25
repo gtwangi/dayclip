@@ -87,6 +87,7 @@
     recording: false, recPending: false, finishing: false,
     recorder: null, recChunks: [], recPhotos: [], recPhotoTasks: [], recTimers: [], recTick: 0,
     recStart: 0, recStopTimer: 0, recDuration: 3, recAspect: '9:16', recMime: '',
+    recFacing: 'environment', recStream: null, recCanvas: null, recCtx: null, recRaf: 0,
 
     draft: null, draftUrl: null, saving: false,
 
@@ -152,31 +153,54 @@
     $('#camFallback').hidden = false;
   }
 
+  /* 카메라 제약.
+   * - 세로(9:16)를 고르면 세로 해상도(1080×1920)를, 가로(16:9)를 고르면 가로 해상도(1920×1080)를
+   *   ideal 로 요청해 카메라 하드웨어가 그 방향 그대로 프레임을 주도록 유도한다.
+   *   (비율을 바꿀 때마다 setAspect → startCamera 가 스트림을 새로 열어 제약을 다시 건다)
+   * - resizeMode: 'none' — 크롬/안드로이드 크롬은 width·aspectRatio 제약을 맞추려고
+   *   카메라 원본을 잘라내는 crop-and-scale 을 하기도 한다(실측: 1280×720 → 1080×720 → 405×720).
+   *   프레임을 1px 도 자르지 않기 위해 리사이즈 없이 카메라 원본 그대로 받는다.
+   *   (resizeMode 를 모르는 브라우저는 이 항목을 무시한다) */
+  function cameraVideoConstraints(aspect, facing) {
+    const vertical = aspect === '9:16';
+    return {
+      facingMode: facing === 'user' ? 'user' : { ideal: 'environment' },
+      width: { ideal: vertical ? 1080 : 1920 },
+      height: { ideal: vertical ? 1920 : 1080 },
+      aspectRatio: { ideal: vertical ? 9 / 16 : 16 / 9 },
+      resizeMode: 'none',
+    };
+  }
+
   async function startCamera() {
     if (state.camBusy || state.recording || state.recPending) return;
     if (state.tab !== 'capture') return;
     state.camBusy = true;
     stopCameraTracks();
     const video = $('#camVideo');
-    const vertical = state.aspect === '9:16';
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         showCamFallback('이 브라우저에서는 카메라를 직접 열 수 없어요. 아래 ‘앨범’ 버튼으로 갤러리의 영상을 추가해 보세요.');
         return;
       }
-      const videoConstraints = {
-        facingMode: state.facing === 'user' ? 'user' : { ideal: 'environment' },
-        width: { ideal: vertical ? 1080 : 1920 },
-        height: { ideal: vertical ? 1920 : 1080 },
-        aspectRatio: { ideal: vertical ? 9 / 16 : 16 / 9 },
-      };
+      const videoConstraints = cameraVideoConstraints(state.aspect, state.facing);
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: { echoCancellation: true, noiseSuppression: true } });
       } catch (e1) {
-        if (e1 && (e1.name === 'NotFoundError' || e1.name === 'DevicesNotFoundError' || e1.name === 'OverconstrainedError')) throw e1;
-        // 마이크가 없거나 막힌 경우: 영상만으로 재시도
-        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+        if (e1 && (e1.name === 'NotFoundError' || e1.name === 'DevicesNotFoundError' || e1.name === 'OverconstrainedError')) {
+          // resizeMode 등 일부 제약을 거부하는 기기: 핵심 제약만으로 한 번 더 시도
+          const basic = { facingMode: videoConstraints.facingMode, width: videoConstraints.width, height: videoConstraints.height };
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: basic, audio: { echoCancellation: true, noiseSuppression: true } });
+          } catch (e2) {
+            try { stream = await navigator.mediaDevices.getUserMedia({ video: basic, audio: false }); }
+            catch (e3) { throw e3 || e2 || e1; }
+          }
+        } else {
+          // 마이크가 없거나 막힌 경우: 영상만으로 재시도
+          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+        }
       }
       if (state.tab !== 'capture') {
         try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
@@ -189,7 +213,13 @@
       video.srcObject = stream;
       try { await video.play(); } catch (_) {}
       const vt = stream.getVideoTracks()[0];
-      if (vt) vt.addEventListener('ended', () => { if (state.stream === stream) state.stream = null; });
+      if (vt) {
+        vt.addEventListener('ended', () => { if (state.stream === stream) state.stream = null; });
+        try {
+          const st = vt.getSettings ? vt.getSettings() : null;
+          if (st) console.info('dayclip camera settings', st.width, st.height, st.aspectRatio, st.resizeMode || '-');
+        } catch (_) {}
+      }
     } catch (err) {
       console.warn('camera error', err);
       state.stream = null;
@@ -251,24 +281,57 @@
   /* =========================================================
    *  촬영 — 프레임 → 사진/썸네일
    * ========================================================= */
-  function frameCanvas(source, aspect, maxLong = 1920) {
+  const BAR_BG = '#0f0c09';
+
+  /* 소스(라이브 <video> 또는 캔버스)를 W×H 안에 contain 으로 담는다 — 프레임을 절대 자르지 않음(0px crop).
+   * 남는 영역은 어두운 여백(레터박스/필러박스). 전면 카메라이면 좌우 반전. */
+  function drawContainFrame(ctx, source, W, H, mirror = false) {
+    const vw = source.videoWidth || source.width || 0;
+    const vh = source.videoHeight || source.height || 0;
+    if (!W || !H) return false;
+    ctx.save();
+    ctx.fillStyle = BAR_BG;
+    ctx.fillRect(0, 0, W, H);
+    if (!vw || !vh) { ctx.restore(); return false; }
+    const scale = Math.min(W / vw, H / vh);
+    const dw = vw * scale, dh = vh * scale;
+    const dx = (W - dw) / 2, dy = (H - dh) / 2;
+    if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    try { ctx.drawImage(source, dx, dy, dw, dh); }
+    catch (_) { ctx.restore(); return false; }
+    ctx.restore();
+    return true;
+  }
+
+  /* 자동 사진·썸네일: 선택한 비율(9:16/16:9) 크기의 캔버스에 원본 프레임 전체를 contain 으로 담는다 */
+  function frameCanvas(source, aspect, maxLong = 1920, mirror = false) {
     const vw = source.videoWidth || source.width || 0;
     const vh = source.videoHeight || source.height || 0;
     if (!vw || !vh) return null;
     const tr = aspect === '9:16' ? 9 / 16 : 16 / 9;
-    const sr = vw / vh;
-    let cw, ch, cx, cy;
-    if (sr > tr) { ch = vh; cw = vh * tr; cx = (vw - cw) / 2; cy = 0; }
-    else { cw = vw; ch = vw / tr; cx = 0; cy = (vh - ch) / 2; }
+    const long = Math.max(1, Math.round(Math.min(maxLong, Math.max(vw, vh))));
     let outW, outH;
-    if (tr < 1) { outH = Math.max(1, Math.round(Math.min(maxLong, ch))); outW = Math.max(1, Math.round(outH * tr)); }
-    else { outW = Math.max(1, Math.round(Math.min(maxLong, cw))); outH = Math.max(1, Math.round(outW / tr)); }
+    if (tr < 1) { outH = long; outW = Math.max(1, Math.round(outH * tr)); }
+    else { outW = long; outH = Math.max(1, Math.round(outW / tr)); }
     const canvas = document.createElement('canvas');
     canvas.width = outW; canvas.height = outH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-    try { ctx.drawImage(source, cx, cy, cw, ch, 0, 0, outW, outH); } catch (_) { return null; }
+    if (!drawContainFrame(ctx, source, outW, outH, mirror)) return null;
     return { canvas, width: outW, height: outH };
+  }
+
+  /* 선택한 비율에 맞는 목표 녹화 크기 */
+  const REC_SIZE = { '9:16': { w: 720, h: 1280 }, '16:9': { w: 1280, h: 720 } };
+
+  /* 카메라 원본 프레임이 선택한 비율과 같은 방향·같은 비율이면 캔버스를 거치지 않고 원본 스트림을 그대로 녹화 */
+  function streamMatchesAspect(video, aspect) {
+    const vw = video.videoWidth || 0, vh = video.videoHeight || 0;
+    if (!vw || !vh) return false;
+    const tr = aspect === '9:16' ? 9 / 16 : 16 / 9;
+    const portrait = vh > vw;
+    if (aspect === '9:16' ? !portrait : portrait) return false;
+    return Math.abs(vw / vh - tr) / tr < 0.035;
   }
 
   function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.85) {
@@ -303,12 +366,61 @@
     if (!stream || !stream.active) return;
     try {
       const mime = pickMime();
+      const aspect = state.aspect;
+      const facing = state.facing;
+      const video = $('#camVideo');
+      const mirror = facing === 'user';
+      const size = REC_SIZE[aspect] || REC_SIZE['9:16'];
+
+      /* 녹화 스트림 고르기:
+       * 1) 후면 카메라가 선택한 비율 그대로(세로 9:16=1080×1920 / 가로 16:9=1920×1080)를 주면
+       *    캔버스를 거치지 않고 원본 스트림을 그대로 녹화 — 크롭 0px, 왜곡 0%, 최고 화질.
+       * 2) 그 밖(예: 안드로이드·폴드에서 9:16 을 골랐는데 카메라가 가로 1920×1080 프레임을 줄 때,
+       *    전면 셀카 좌우반전이 필요할 때)은 오프스크린 캔버스에 drawContain 으로
+       *    프레임 전체를 담아 목표 비율(720×1280 / 1280×720) 그대로 녹화한다 — 자르지 않음.
+       */
+      let recStream = stream;
+      let canvas = null;
+      if (mirror || !streamMatchesAspect(video, aspect)) {
+        try {
+          if (typeof document.createElement('canvas').captureStream !== 'function') throw new Error('canvas.captureStream unavailable');
+          canvas = document.createElement('canvas');
+          canvas.width = size.w; canvas.height = size.h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('canvas 2d unavailable');
+          drawContainFrame(ctx, video, size.w, size.h, mirror);
+          const cs = canvas.captureStream(30);
+          for (const t of stream.getAudioTracks()) { try { cs.addTrack(t); } catch (_) {} }
+          if (!cs.getVideoTracks().length) throw new Error('no canvas video track');
+          recStream = cs;
+          state.recCanvas = canvas;
+          state.recCtx = ctx;
+          state.recStream = cs;
+          const draw = () => {
+            if (state.recCanvas !== canvas) return;
+            if (video.readyState >= 2) drawContainFrame(ctx, video, size.w, size.h, mirror);
+            state.recRaf = requestAnimationFrame(draw);
+          };
+          state.recRaf = requestAnimationFrame(draw);
+        } catch (err) {
+          console.warn('canvas recording unavailable, recording raw camera stream', err);
+          if (state.recRaf) cancelAnimationFrame(state.recRaf);
+          state.recRaf = 0;
+          if (state.recStream && state.recStream !== stream) {
+            try { state.recStream.getVideoTracks().forEach((t) => t.stop()); } catch (_) {}
+          }
+          state.recCanvas = null; state.recCtx = null; state.recStream = null;
+          canvas = null;
+          recStream = stream;
+        }
+      }
+
       const options = { videoBitsPerSecond: 6000000 };
       if (mime) options.mimeType = mime;
-      if (stream.getAudioTracks().length) options.audioBitsPerSecond = 128000;
+      if (recStream.getAudioTracks().length) options.audioBitsPerSecond = 128000;
       let rec;
-      try { rec = new MediaRecorder(stream, options); }
-      catch (_) { rec = new MediaRecorder(stream); }
+      try { rec = new MediaRecorder(recStream, options); }
+      catch (_) { rec = new MediaRecorder(recStream); }
 
       state.recorder = rec;
       state.recChunks = [];
@@ -317,7 +429,8 @@
       state.recTimers = [];
       state.recMime = rec.mimeType || mime || 'video/webm';
       state.recDuration = state.duration;
-      state.recAspect = state.aspect;
+      state.recAspect = aspect;
+      state.recFacing = facing;
       state.recording = true;
       state.recPending = true;
 
@@ -334,6 +447,12 @@
       state.recStopTimer = setTimeout(stopRecording, state.duration * 1000);
     } catch (err) {
       console.warn('record start failed', err);
+      if (state.recRaf) { try { cancelAnimationFrame(state.recRaf); } catch (_) {} }
+      state.recRaf = 0;
+      if (state.recStream && state.recStream !== stream) {
+        try { state.recStream.getVideoTracks().forEach((t) => t.stop()); } catch (_) {}
+      }
+      state.recStream = null; state.recCanvas = null; state.recCtx = null;
       state.recording = false; state.recPending = false; state.recorder = null;
       setBusyUI(false);
       updateRecUI();
@@ -379,7 +498,7 @@
     const video = $('#camVideo');
     const aspect = state.recAspect;
     const at = Math.round(performance.now() - state.recStart);
-    const res = frameCanvas(video, aspect, 1920);
+    const res = frameCanvas(video, aspect, 1920, state.recFacing === 'user');
     if (!res) return;
     const task = canvasToBlob(res.canvas, 'image/jpeg', 0.92).then((blob) => {
       if (blob) state.recPhotos.push({ blob, label, text, at, width: res.width, height: res.height });
@@ -393,6 +512,8 @@
     state.recTimers.forEach((t) => clearTimeout(t));
     state.recTimers = [];
     cancelAnimationFrame(state.recTick);
+    if (state.recRaf) { try { cancelAnimationFrame(state.recRaf); } catch (_) {} }
+    state.recRaf = 0;
     state.recording = false;
     updateRecUI();
     const rec = state.recorder;
@@ -403,6 +524,14 @@
   }
 
   function cleanupRecording() {
+    if (state.recRaf) { try { cancelAnimationFrame(state.recRaf); } catch (_) {} }
+    state.recRaf = 0;
+    if (state.recStream && state.recStream !== state.stream) {
+      try { state.recStream.getVideoTracks().forEach((t) => t.stop()); } catch (_) {}
+    }
+    state.recStream = null;
+    state.recCanvas = null;
+    state.recCtx = null;
     state.recorder = null;
     state.recChunks = [];
     state.recPhotos = [];
@@ -424,7 +553,7 @@
       if (!blob.size) throw new Error('empty recording');
       const photos = state.recPhotos.slice().sort((a, b) => a.at - b.at);
       let thumb = null;
-      const res = frameCanvas($('#camVideo'), state.recAspect, 360);
+      const res = frameCanvas($('#camVideo'), state.recAspect, 360, state.recFacing === 'user');
       if (res) thumb = await canvasToBlob(res.canvas, 'image/jpeg', 0.72);
       const draft = {
         id: makeId(),
@@ -1000,14 +1129,15 @@
     ctx.closePath();
   }
 
-  function drawCover(ctx, video, W, H) {
+  /* 합본용: 클립 영상을 자르지 않고 W×H 안에 contain 으로 담는다(여백은 어두운 배경) */
+  function drawContain(ctx, video, W, H) {
     const vw = video.videoWidth, vh = video.videoHeight;
+    ctx.fillStyle = BAR_BG;
+    ctx.fillRect(0, 0, W, H);
     if (!vw || !vh) return;
-    const sr = vw / vh, tr = W / H;
-    let cw, ch, cx, cy;
-    if (sr > tr) { ch = vh; cw = vh * tr; cx = (vw - cw) / 2; cy = 0; }
-    else { cw = vw; ch = vw / tr; cx = 0; cy = (vh - ch) / 2; }
-    ctx.drawImage(video, cx, cy, cw, ch, 0, 0, W, H);
+    const scale = Math.min(W / vw, H / vh);
+    const dw = vw * scale, dh = vh * scale;
+    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
   }
 
   function drawCaption(ctx, text, W, H) {
@@ -1081,7 +1211,7 @@
       const draw = () => {
         if (finished) return;
         if (!exp.abort) {
-          drawCover(ctx, video, W, H);
+          drawContain(ctx, video, W, H);
           if (state.stitchCaption) drawCaption(ctx, fmtCaption(clip.date), W, H);
           const ct = Math.min(video.currentTime || 0, dur);
           const overall = Math.min(1, (before + ct) / total);

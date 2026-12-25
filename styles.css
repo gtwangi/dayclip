@@ -178,7 +178,7 @@ svg { display: block; }
 #camVideo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   background: #17120e;
 }
 #camVideo.mirror { transform: scaleX(-1); }
@@ -330,7 +330,7 @@ svg { display: block; }
 .cal-cell.has .d { background: rgba(255, 253, 248, 0.92); color: #2a211a; }
 .cal-cell .cal-thumb {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; z-index: 1; display: block;
+  object-fit: contain; background: #17120e; z-index: 1; display: block;
 }
 .cal-cell.today { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .cal-cell.today:not(.has) .d { background: var(--accent); color: #fff; }
@@ -402,7 +402,7 @@ svg { display: block; }
   border-radius: 12px; overflow: hidden;
   border: 1px solid var(--line); background: var(--surface-2);
 }
-.strip-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.strip-item img { width: 100%; height: 100%; object-fit: contain; background: #17120e; display: block; }
 .strip-item .ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted); }
 .strip-item span {
   position: absolute; left: 0; right: 0; bottom: 0;
@@ -440,7 +440,8 @@ svg { display: block; }
 .reel-stage video, .reel-stage canvas {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
-  object-fit: cover; display: block;
+  object-fit: contain; display: block;
+  background: #0f0c09;
 }
 .reel-caption {
   position: absolute; left: 12px; bottom: 12px; z-index: 2;
@@ -457,7 +458,7 @@ svg { display: block; }
 .reel-time { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .export-result { display: flex; flex-direction: column; gap: 8px; }
-.export-result video { width: 100%; max-height: 38dvh; border-radius: 12px; background: #000; display: block; }
+.export-result video { width: 100%; max-height: 38dvh; border-radius: 12px; background: #000; display: block; object-fit: contain; }
 
 /* ---------- 시트/오버레이 ---------- */
 .overlay {
@@ -483,7 +484,7 @@ svg { display: block; }
 .sheet-head h2 { margin: 0; font-size: 17px; letter-spacing: -0.02em; }
 .sheet-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 
-#previewVideo { width: 100%; max-height: 44dvh; border-radius: 16px; background: #000; display: block; }
+#previewVideo { width: 100%; max-height: 44dvh; border-radius: 16px; background: #000; display: block; object-fit: contain; }
 .preview-info { margin: 0; font-size: 12px; color: var(--muted); }
 
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 700; color: var(--muted); }
@@ -526,7 +527,7 @@ svg { display: block; }
   border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
   background: var(--surface-2); flex: 0 0 auto;
 }
-.photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-thumb img { width: 100%; height: 100%; object-fit: contain; background: #17120e; display: block; }
 .photo-thumb span {
   position: absolute; left: 0; right: 0; bottom: 0;
   padding: 2px 0; text-align: center;
