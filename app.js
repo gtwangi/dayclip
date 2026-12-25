@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v4';
+  const APP_VERSION = 'v5';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -104,6 +104,8 @@
     stitchRange: 'month', stitchAspect: '9:16', stitchCaption: true,
     stitchClips: [], stitchStripUrls: [], stitchUrls: [], stitchPlaying: false, stitchDone: false,
     stitchRaf: 0, stitchIndex: 0, stitchClipDur: 0, stitchClipStart: 0, stitchTotal: 0, stitchPrefix: [],
+    /* v5: 이어붙이기 클립 선택 — 선택된 id 집합 / 같은 기간 새로고침 판정용 */
+    stitchSelectedIds: new Set(), stitchKnownIds: new Set(), stitchRangeKey: '', stitchQueue: [],
     reelUrl: null,
   };
 
@@ -191,10 +193,17 @@
     return `${Math.round(w / g)}:${Math.round(h / g)}`;
   }
 
+  /* 마지막으로 .stage 에 실제 적용한 값 — v5부터는 2px 이상 달라질 때만 스타일을 다시 쓴다 */
+  const stageFit = { w: 0, h: 0, aspect: '' };
+  let stageFitRaf = 0;
+
   /* 촬영 화면 미리보기 박스(.stage)를 실제 카메라 프레임 비율에 맞춰 정확히 계산한다.
    * 스테이지 영역 안에 남는 픽셀 없이 딱 맞게 맞추므로 검은 레터박스/필러박스 0, 크롭 0.
-   * (버튼 영역을 침범하지 않도록 .stage-wrap 의 가용 크기 안에서만 맞춘다) */
-  function fitStage() {
+   * (버튼 영역을 침범하지 않도록 .stage-wrap 의 가용 크기 안에서만 맞춘다)
+   * v5: 스트리밍 중 반복 호출(updateCaptureLabels·visualViewport 흔들림)로 스타일을 계속
+   * 다시 쓰면 안드로이드 웹뷰 합성 레이어가 멈칫하며 미리보기가 얼 수 있어,
+   * 계산된 정수 px가 지난 적용값과 2px 이상 다를 때만 width/height를 쓴다. */
+  function fitStage(force = false) {
     const stage = $('#stage');
     if (!stage) return;
     const wrap = stage.parentElement;
@@ -220,21 +229,36 @@
     let w = Math.max(1, Math.floor(rw * s));
     let h = Math.max(1, Math.round(w * rh / rw));
     if (h > contentH) { h = Math.floor(contentH); w = Math.max(1, Math.floor(h * rw / rh)); }
-    stage.style.width = `${w}px`;
-    stage.style.height = `${h}px`;
-    stage.style.aspectRatio = `${rw} / ${rh}`;
+    const aspect = `${rw} / ${rh}`;
+    const sizeChanged = force || Math.abs(w - stageFit.w) >= 2 || Math.abs(h - stageFit.h) >= 2;
+    const aspectChanged = force || aspect !== stageFit.aspect;
+    if (sizeChanged) {
+      stage.style.width = `${w}px`;
+      stage.style.height = `${h}px`;
+      stageFit.w = w; stageFit.h = h;
+    }
+    if (aspectChanged) {
+      stage.style.aspectRatio = aspect;
+      stageFit.aspect = aspect;
+    }
+  }
+
+  /* resize·visualViewport 이벤트가 연달아 와도 프레임당 한 번만 맞춘다 */
+  function scheduleFitStage() {
+    if (stageFitRaf) return;
+    stageFitRaf = requestAnimationFrame(() => { stageFitRaf = 0; fitStage(); });
   }
 
   /* 카메라 메타데이터(loadedmetadata)나 회전(resize)으로 실제 해상도가 정해질 때마다
-   * 해상도 배지·스테이지 크기·저장 비율을 즉시 실제 프레임에 맞춘다. */
+   * 해상도 배지·스테이지 크기·저장 비율을 즉시 실제 프레임에 맞춘다.
+   * v5: 해상도가 실제로 바뀐 게 아니면 스트리밍 중에는 아무것도 다시 쓰지 않는다. */
   function onCamMeta() {
     const v = $('#camVideo');
     const vw = (v && v.videoWidth) || 0;
     const vh = (v && v.videoHeight) || 0;
-    if (vw && vh && (vw !== state.camW || vh !== state.camH)) {
-      state.camW = vw; state.camH = vh;
-      console.info('dayclip camera frame', vw, vh, aspectLabel(vw, vh));
-    }
+    if (!vw || !vh || (vw === state.camW && vh === state.camH)) return;
+    state.camW = vw; state.camH = vh;
+    console.info('dayclip camera frame', vw, vh, aspectLabel(vw, vh));
     fitStage();
     updateCaptureLabels();
   }
@@ -287,9 +311,12 @@
       video.classList.toggle('mirror', state.facing === 'user');
       video.srcObject = stream;
       try { await video.play(); } catch (_) {}
+      resetCamWatch(true);
       const vt = stream.getVideoTracks()[0];
       if (vt) {
-        vt.addEventListener('ended', () => { if (state.stream === stream) state.stream = null; });
+        /* 트랙이 끝나도 state.stream 은 비우지 않는다 — watchdog 이 readyState==='ended' 를 보고
+         * 카메라를 다시 연다. (여기서 null 로 비우면 watchdog 이 꺼져 스스로 복구하지 못함) */
+        vt.addEventListener('ended', () => { if (state.stream === stream) console.info('dayclip watchdog track ended'); });
         try {
           const st = vt.getSettings ? vt.getSettings() : null;
           if (st) console.info('dayclip camera settings', st.width, st.height, st.aspectRatio, st.resizeMode || '-');
@@ -313,14 +340,125 @@
     }
   }
 
-  function stopCamera() { stopCameraTracks(); }
+  function stopCamera() {
+    stopCameraTracks();
+    camWatch.lastTime = -1;
+    camWatch.lastAdvanceAt = 0;
+  }
+
+  /* =========================================================
+   *  촬영 — 라이브 미리보기 watchdog (v5)
+   *  갤럭시 Z 폴드7(안드로이드 커스텀탭)에서 세로 '원본' 박스일 때
+   *  몇 초 뒤 미리보기 프레임이 멈추는 문제 대비:
+   *  - 1.5초마다 currentTime·requestVideoFrameCallback 으로 프레임 진행 확인
+   *  - 2.5초 이상 멈추거나 트랙이 ended/muted 면 srcObject 재연결 + play()
+   *  - 재연결 후에도 또 멈추면 startCamera() 로 깨끗하게 재시작
+   *  - 쿨다운·백오프로 과도한 재시도 루프 방지
+   * ========================================================= */
+  const camWatch = {
+    lastTime: -1,
+    lastAdvanceAt: 0,
+    lastFrameAt: 0,
+    frameCb: false,
+    recoverStep: 0,
+    lastRecoverAt: 0,
+    hardCount: 0,
+    timer: 0,
+  };
+
+  function camWatchCooldown() {
+    /* 재시도 간격: 2초 → 4초 → 8초 … 최대 30초(연속 하드 복구가 쌓여도 폭주하지 않게) */
+    return Math.min(30000, 2000 * Math.pow(2, Math.max(0, camWatch.hardCount - 1)));
+  }
+
+  function resetCamWatch(keepBackoff = true) {
+    camWatch.lastTime = -1;
+    camWatch.lastAdvanceAt = performance.now();
+    if (camWatch.frameCb) camWatch.lastFrameAt = camWatch.lastAdvanceAt;
+    camWatch.recoverStep = 0;
+    if (!keepBackoff) { camWatch.lastRecoverAt = 0; camWatch.hardCount = 0; }
+  }
+
+  /* 실제로 새 프레임이 화면에 올라올 때마다 시각 갱신 — currentTime 은 흐르는데
+   * 합성 프레임만 얼어붙는 경우까지 잡는다(지원 브라우저에서만). */
+  function watchVideoFrameCallbacks() {
+    const v = $('#camVideo');
+    if (!v || typeof v.requestVideoFrameCallback !== 'function') return;
+    const onFrame = () => {
+      camWatch.frameCb = true;
+      camWatch.lastFrameAt = performance.now();
+      watchVideoFrameCallbacks();
+    };
+    try { v.requestVideoFrameCallback(onFrame); } catch (_) {}
+  }
+
+  function softReattachCamera() {
+    const v = $('#camVideo');
+    if (!v || !state.stream) return;
+    try { v.srcObject = state.stream; } catch (_) {}
+    try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+  }
+
+  function camWatchdogTick() {
+    const v = $('#camVideo');
+    if (!v) return;
+    /* 촬영 중·미리보기 중·다른 탭·화면 꺼짐·카메라 닫힘 상태에서는 개입하지 않는다 */
+    const streaming = state.tab === 'capture' && !document.hidden && !state.recording && !state.recPending
+      && !state.draft && !state.camBusy && !!state.stream;
+    if (!streaming) { camWatch.lastTime = -1; camWatch.lastAdvanceAt = 0; return; }
+    const track = state.stream.getVideoTracks ? state.stream.getVideoTracks()[0] : null;
+    const now = performance.now();
+    if (!camWatch.lastAdvanceAt) {
+      camWatch.lastAdvanceAt = now;
+      if (camWatch.frameCb) camWatch.lastFrameAt = now;
+      camWatch.lastTime = v.currentTime || 0;
+      return;
+    }
+    const ct = v.currentTime || 0;
+    if (ct > camWatch.lastTime + 1e-4) camWatch.lastAdvanceAt = now;
+    camWatch.lastTime = ct;
+
+    if (v.paused) { try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {} }
+
+    const ended = !track || track.readyState === 'ended';
+    const muted = !!(track && track.muted);
+    const lastSeen = Math.max(camWatch.lastAdvanceAt, camWatch.frameCb ? camWatch.lastFrameAt : 0);
+    const stalled = now - lastSeen >= 2500;
+    if (!ended && !muted && !stalled) {
+      camWatch.recoverStep = 0;
+      if (now - camWatch.lastRecoverAt > 20000) camWatch.hardCount = 0;
+      return;
+    }
+    if (now - camWatch.lastRecoverAt < camWatchCooldown()) return;
+    camWatch.lastRecoverAt = now;
+    const reason = ended ? 'track-ended' : muted ? 'track-muted' : 'stalled';
+    if (ended || camWatch.recoverStep >= 1) {
+      /* 한 번 재연결해도 또 멈추면(또는 트랙이 끝났으면) 카메라를 깨끗하게 다시 연다 */
+      camWatch.recoverStep = 0;
+      camWatch.hardCount += 1;
+      console.info('dayclip watchdog recover', reason);
+      startCamera();
+      return;
+    }
+    camWatch.recoverStep = 1;
+    console.info('dayclip watchdog reattach', reason);
+    try { if (track) track.enabled = true; } catch (_) {}
+    softReattachCamera();
+    camWatch.lastAdvanceAt = now;
+    if (camWatch.frameCb) camWatch.lastFrameAt = now;
+  }
+
+  function startCamWatchdog() {
+    if (camWatch.timer) return;
+    camWatch.timer = setInterval(camWatchdogTick, 1500);
+  }
 
   /* =========================================================
    *  촬영 — 컨트롤 상태
    * ========================================================= */
   function updateCaptureLabels() {
     $('#mimeBadge').textContent = mimeLabel();
-    /* 해상도 + 현재 비율 + 버전(v4)을 한눈에 — 실기기에서 어느 버전이 도는지 바로 확인용 */
+    /* 해상도 + 현재 비율 + 버전(v5)을 한눈에 — 실기기에서 어느 버전이 도는지 바로 확인용 */
     $('#stageHint').textContent = `${state.duration}초 · ${camResText()} · ${APP_VERSION}`;
     $('#hintDur').textContent = `${state.duration}초`;
     $('#hintPhoto').textContent = state.photoOpt === 'off' ? '사진 없음' : PHOTO_LABELS[state.photoOpt];
@@ -1073,18 +1211,33 @@
     if (token !== stitchToken) return;
     if (r.start > r.end) clips = [];
     state.stitchClips = clips;
-    const total = clips.reduce((s, c) => s + clipSeconds(c), 0);
+
+    /* v5 선택 상태: 기간이 바뀌면 전부 선택. 같은 기간을 새로고침하면 기존 선택은 유지하고
+     * 새로 생긴 클립은 선택된 상태로 추가한다. */
+    const rangeKey = `${r.start}|${r.end}`;
+    const ids = clips.map((c) => c.id);
+    if (state.stitchRangeKey !== rangeKey) {
+      state.stitchRangeKey = rangeKey;
+      state.stitchSelectedIds = new Set(ids);
+    } else {
+      const next = new Set();
+      for (const id of ids) {
+        if (state.stitchSelectedIds.has(id) || !state.stitchKnownIds.has(id)) next.add(id);
+      }
+      state.stitchSelectedIds = next;
+    }
+    state.stitchKnownIds = new Set(ids);
+
     const has = clips.length > 0;
     $('#stitchEmpty').hidden = has;
-    $('#stitchPlayBtn').disabled = !has;
-    $('#exportBtn').disabled = !has;
-    $('#stitchSummary').textContent = has
-      ? `영상 ${clips.length}개 · 총 ${fmtSecShort(total)}`
-      : '이 기간에는 저장된 영상이 없어요';
     if (has) {
       const frag = document.createDocumentFragment();
-      clips.slice(0, 120).forEach((c) => {
-        const item = h('div', { class: 'strip-item', title: fmtCaption(c.date) });
+      clips.slice(0, 120).forEach((c, i) => {
+        const item = h('button', {
+          type: 'button', class: 'strip-item', 'data-id': c.id, 'aria-pressed': 'false',
+          'aria-label': `${fmtCaption(c.date)} ${i + 1}번째 클립, 선택 또는 해제`,
+          title: `${fmtCaption(c.date)} · ${fmtSecShort(clipSeconds(c))}`,
+        });
         if (c.thumb) {
           const u = URL.createObjectURL(c.thumb);
           state.stitchStripUrls.push(u);
@@ -1092,11 +1245,79 @@
         } else {
           item.append(h('div', { class: 'ph', text: '▶' }));
         }
-        item.append(h('span', { text: c.date.slice(5).replace('-', '.') }));
+        item.append(h('span', { class: 'strip-date', text: c.date.slice(5).replace('-', '.') }));
+        item.append(h('i', { class: 'strip-check', 'aria-hidden': 'true' }));
         frag.append(item);
       });
       $('#stitchStrip').replaceChildren(frag);
     }
+    updateStitchSelectionUI();
+  }
+
+  /* =========================================================
+   *  이어붙이기 — 클립 선택 (v5)
+   * ========================================================= */
+  function selectedStitchClips() {
+    return state.stitchClips.filter((c) => state.stitchSelectedIds.has(c.id));
+  }
+
+  /* 선택 카운터·체크 배지·버튼 활성 상태를 한 곳에서 갱신 */
+  function updateStitchSelectionUI() {
+    const clips = state.stitchClips;
+    const selected = selectedStitchClips();
+    const has = clips.length > 0;
+    const totalSec = selected.reduce((s, c) => s + clipSeconds(c), 0);
+    $('#stitchSummary').textContent = has
+      ? `선택 ${selected.length} / ${clips.length}개 · 총 ${fmtSecShort(totalSec)}`
+      : '이 기간에는 저장된 영상이 없어요';
+    $('#stitchBatch').hidden = !has;
+    $$('#stitchStrip .strip-item').forEach((el) => {
+      const on = state.stitchSelectedIds.has(el.dataset.id);
+      el.classList.toggle('selected', on);
+      el.setAttribute('aria-pressed', String(on));
+    });
+    $('#stitchSelectAll').disabled = !has;
+    $('#stitchSelectNone').disabled = !has || selected.length === 0;
+    $('#stitchSelectDaily').disabled = !has;
+    $('#stitchPlayBtn').disabled = !has || selected.length === 0 || exp.running;
+    $('#exportBtn').disabled = !has || selected.length === 0 || exp.running;
+  }
+
+  function afterStitchSelectionChange() {
+    stopStitchPlayback();
+    if (!$('#exportPanel').hidden && !exp.running) resetExportPanel();
+    updateStitchSelectionUI();
+  }
+
+  function setStitchSelection(ids) {
+    state.stitchSelectedIds = new Set(ids);
+    afterStitchSelectionChange();
+  }
+
+  function toggleStitchClip(id) {
+    if (exp.running) return;
+    if (!state.stitchClips.some((c) => c.id === id)) return;
+    if (state.stitchSelectedIds.has(id)) state.stitchSelectedIds.delete(id);
+    else state.stitchSelectedIds.add(id);
+    afterStitchSelectionChange();
+  }
+
+  function selectAllStitch() {
+    setStitchSelection(state.stitchClips.map((c) => c.id));
+  }
+
+  function clearStitchSelection() {
+    setStitchSelection([]);
+  }
+
+  /* 날짜별 1개씩 — 같은 날에는 가장 늦게(최근에) 저장된 클립 1개만 남긴다 */
+  function selectOnePerDateStitch() {
+    const pick = new Map();
+    for (const c of state.stitchClips) {
+      const prev = pick.get(c.date);
+      if (!prev || String(c.createdAt || '') >= String(prev.createdAt || '')) pick.set(c.date, c);
+    }
+    setStitchSelection(Array.from(pick.values()).map((c) => c.id));
   }
 
   /* =========================================================
@@ -1114,19 +1335,22 @@
     v.removeAttribute('src');
     try { v.load(); } catch (_) {}
     revokeList(state.stitchUrls);
+    state.stitchQueue = [];
     $('#stitchPlayer').hidden = true;
     $('#stitchPauseBtn').textContent = '일시정지';
-    if (state.stitchClips.length) $('#stitchPlayBtn').textContent = '▶ 이어보기';
+    if (selectedStitchClips().length) $('#stitchPlayBtn').textContent = '▶ 이어보기';
   }
 
   function startStitchPlayback() {
-    const clips = state.stitchClips;
+    /* v5: 선택된 클립만 시간순으로 이어 재생 */
+    const clips = selectedStitchClips();
     if (!clips.length || exp.running) return;
     closeExportPanel();
     stopStitchPlayback();
     state.stitchPlaying = true;
     state.stitchDone = false;
     state.stitchIndex = 0;
+    state.stitchQueue = clips;
     state.stitchUrls = clips.map((c) => URL.createObjectURL(c.blob));
     state.stitchPrefix = [];
     let acc = 0;
@@ -1144,7 +1368,7 @@
 
   function playStitchClip(i) {
     if (!state.stitchPlaying) return;
-    const clips = state.stitchClips;
+    const clips = state.stitchQueue;
     if (i >= clips.length) { finishStitchPlayback(); return; }
     if (i < 0) i = 0;
     state.stitchIndex = i;
@@ -1188,7 +1412,7 @@
     cancelAnimationFrame(state.stitchRaf);
     $('#stitchProgress').style.width = '100%';
     $('#stitchTime').textContent = `${fmtSec(state.stitchTotal)} / ${fmtSec(state.stitchTotal)}`;
-    $('#stitchCounter').textContent = `${state.stitchClips.length} / ${state.stitchClips.length}`;
+    $('#stitchCounter').textContent = `${state.stitchQueue.length} / ${state.stitchQueue.length}`;
     $('#stitchPlayBtn').textContent = '▶ 다시 보기';
   }
 
@@ -1342,7 +1566,7 @@
     v.removeAttribute('src');
     try { v.load(); } catch (_) {}
     if (state.reelUrl) { try { URL.revokeObjectURL(state.reelUrl); } catch (_) {} state.reelUrl = null; }
-    $('#exportBtn').disabled = !state.stitchClips.length;
+    $('#exportBtn').disabled = !selectedStitchClips().length;
     $('#exportProgress').style.width = '0%';
     $('#exportStatus').textContent = '준비 중…';
   }
@@ -1360,7 +1584,8 @@
 
   async function startExport() {
     if (exp.running) return;
-    const clips = state.stitchClips.slice();
+    /* v5: 선택된 클립만 시간순으로 합본에 넣는다 */
+    const clips = selectedStitchClips().slice();
     if (!clips.length) return;
     if (!window.MediaRecorder) { toast('이 브라우저는 합본 저장(MediaRecorder)을 지원하지 않아요'); return; }
     stopStitchPlayback();
@@ -1455,7 +1680,7 @@
     exp.recorder = null;
     exp.stream = null;
     exp.finishClip = null;
-    $('#exportBtn').disabled = false;
+    $('#exportBtn').disabled = !selectedStitchClips().length;
 
     if (exp.abort || failure || !chunks.length) {
       resetExportPanel();
@@ -1512,7 +1737,7 @@
     if (name === 'capture') {
       updateCaptureLabels();
       updateRecUI();
-      if (!state.stream && !state.camError && !state.draft) startCamera();
+      if ((!state.stream || !state.stream.active) && !state.camError && !state.draft) startCamera();
     }
   }
 
@@ -1523,7 +1748,7 @@
     if (!('serviceWorker' in navigator)) return;
     const ok = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!ok) return;
-    /* 예전 SW(v3 이하) 캐시에 걸린 브라우저가 새 SW(v4)로 바로 넘어오도록:
+    /* 구 SW 캐시에 걸린 브라우저가 새 SW(v5)로 바로 넘어오도록:
      * 새 SW 가 제어권을 가져가면(controllerchange) 한 번만 새로고침한다. */
     const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;
@@ -1670,6 +1895,15 @@
     $('#exportCancelBtn').addEventListener('click', cancelExport);
     $('#exportResetBtn').addEventListener('click', () => resetExportPanel());
 
+    /* 이어붙이기 — 클립 선택 (v5) */
+    $('#stitchStrip').addEventListener('click', (e) => {
+      const item = e.target.closest('.strip-item[data-id]');
+      if (item) toggleStitchClip(item.dataset.id);
+    });
+    $('#stitchSelectAll').addEventListener('click', selectAllStitch);
+    $('#stitchSelectNone').addEventListener('click', clearStitchSelection);
+    $('#stitchSelectDaily').addEventListener('click', selectOnePerDateStitch);
+
     /* 하단 탭 바 */
     $$('.tab-btn').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
@@ -1677,7 +1911,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (state.tab === 'capture' && !state.recording && !state.recPending) stopCamera();
-      } else if (state.tab === 'capture' && !state.stream && !state.camError && !state.draft) {
+      } else if (state.tab === 'capture' && (!state.stream || !state.stream.active) && !state.camError && !state.draft) {
         startCamera();
       }
     });
@@ -1686,9 +1920,11 @@
     const camVideo = $('#camVideo');
     camVideo.addEventListener('loadedmetadata', onCamMeta);
     camVideo.addEventListener('resize', onCamMeta);
-    window.addEventListener('resize', fitStage);
-    window.addEventListener('orientationchange', () => setTimeout(fitStage, 120));
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', fitStage);
+    window.addEventListener('resize', scheduleFitStage);
+    window.addEventListener('orientationchange', () => setTimeout(scheduleFitStage, 120));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleFitStage);
+    watchVideoFrameCallbacks();
+    startCamWatchdog();
 
     /* 초기 상태 */
     $('#captionToggle').checked = state.stitchCaption;

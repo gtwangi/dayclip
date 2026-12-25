@@ -176,14 +176,22 @@ svg { display: block; }
   overflow: hidden;
   background: #17120e;
   box-shadow: var(--shadow);
+  /* v5: 자체 GPU 합성 레이어로 고정 — 안드로이드(삼성 인터넷)에서 세로 박스일 때
+     비디오 레이어가 갱신되지 않고 미리보기가 얼는 문제 방지 */
+  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 #camVideo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
   object-fit: contain;
   background: #17120e;
+  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
-#camVideo.mirror { transform: scaleX(-1); }
+#camVideo.mirror { transform: translateZ(0) scaleX(-1); }
 .stage-shade {
   position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, rgba(0,0,0,0.3), transparent 22%, transparent 74%, rgba(0,0,0,0.32));
@@ -397,20 +405,48 @@ svg { display: block; }
 .switch input:focus-visible + .switch-ui { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .stitch-summary { margin: 2px 0 0; font-size: 13px; font-weight: 700; color: var(--ink); }
-.stitch-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; min-height: 4px; scrollbar-width: none; }
+.stitch-batch { display: flex; gap: 6px; }
+.stitch-batch .btn { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 0 6px; font-size: 12px; border-radius: 12px; }
+.stitch-strip { display: flex; gap: 6px; overflow-x: auto; padding: 3px 3px 5px; min-height: 4px; scrollbar-width: none; }
 .stitch-strip::-webkit-scrollbar { display: none; }
 .strip-item {
   position: relative; flex: 0 0 auto;
   width: 52px; height: 76px;
+  padding: 0; display: block; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
   border-radius: 12px; overflow: hidden;
-  border: 1px solid var(--line); background: var(--surface-2);
+  border: 1px solid var(--line); background: var(--surface-2); color: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 .strip-item img { width: 100%; height: 100%; object-fit: contain; background: #17120e; display: block; }
 .strip-item .ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted); }
-.strip-item span {
+.strip-item .strip-date {
   position: absolute; left: 0; right: 0; bottom: 0;
   font-size: 9px; font-weight: 700; text-align: center; color: #fff;
   background: rgba(0, 0, 0, 0.58); padding: 2px 0;
+}
+/* 선택 안 된 클립은 썸네일만 흐리게 — 체크 자리 표시는 또렷하게 남긴다 */
+.strip-item:not(.selected) img,
+.strip-item:not(.selected) .ph,
+.strip-item:not(.selected) .strip-date { opacity: 0.38; }
+.strip-item.selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 2px 8px rgba(221, 95, 58, 0.28);
+}
+.strip-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.strip-check {
+  position: absolute; top: 3px; right: 3px; z-index: 2;
+  width: 16px; height: 16px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-style: normal; font-size: 10px; font-weight: 900; line-height: 1;
+  background: var(--accent); color: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.strip-item.selected .strip-check::after { content: "✓"; }
+.strip-item:not(.selected) .strip-check {
+  background: rgba(20, 15, 10, 0.28);
+  border: 1.5px solid rgba(255, 255, 255, 0.7);
+  box-shadow: none;
 }
 
 .stitch-actions { display: flex; gap: 8px; }

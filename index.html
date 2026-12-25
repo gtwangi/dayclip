@@ -41,7 +41,7 @@
     <section id="tab-capture" class="tab-panel active" data-tab="capture" aria-label="촬영">
       <div class="stage-wrap">
         <div id="stage" class="stage">
-          <video id="camVideo" autoplay playsinline muted></video>
+          <video id="camVideo" autoplay playsinline muted disableRemotePlayback></video>
           <div class="stage-shade" aria-hidden="true"></div>
 
           <div class="stage-top">
@@ -60,7 +60,7 @@
           </div>
 
           <div class="stage-bottom">
-            <span id="stageHint" class="chip">3초 · v4</span>
+            <span id="stageHint" class="chip">3초 · v5</span>
           </div>
         </div>
       </div>
@@ -172,7 +172,12 @@
         </div>
 
         <p id="stitchSummary" class="stitch-summary">불러오는 중…</p>
-        <div id="stitchStrip" class="stitch-strip" aria-hidden="true"></div>
+        <div id="stitchBatch" class="stitch-batch" role="group" aria-label="클립 일괄 선택" hidden>
+          <button id="stitchSelectAll" class="btn tiny" type="button">전체 선택</button>
+          <button id="stitchSelectNone" class="btn tiny" type="button">전체 해제</button>
+          <button id="stitchSelectDaily" class="btn tiny" type="button" title="날짜마다 가장 최근 클립 1개만 선택">날짜별 1개씩</button>
+        </div>
+        <div id="stitchStrip" class="stitch-strip" role="group" aria-label="기간 내 클립 — 눌러서 선택/해제"></div>
 
         <div class="stitch-actions">
           <button id="stitchPlayBtn" class="btn primary" type="button">▶ 이어보기</button>

@@ -1,5 +1,5 @@
 /* 하루 3초 — Service Worker (cache-first, 오프라인 동작) */
-const CACHE = 'dayclip-v4';
+const CACHE = 'dayclip-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -26,23 +26,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     const oldKeys = keys.filter((k) => k !== CACHE);
-    const hadOld = oldKeys.length > 0;
     await Promise.all(oldKeys.map((k) => caches.delete(k)));
+    /* v5: 새 SW 가 바로 제어권을 잡는다. 구버전 캐시에서 올라온 열린 화면의 새로고침은
+     * app.js 의 controllerchange 핸들러 한 곳에서만 처리한다
+     * (여기서 clients.navigate 를 또 걸어 이중 새로고침을 만들지 않는다). */
     await self.clients.claim();
-    if (hadOld) {
-      /* 구버전 캐시(v3 이하)에서 올라온 페이지는 바로 새 버전을 모른 채 열려 있으므로
-       * 활성화가 끝난 뒤 열린 창을 새 버전으로 새로고침한다.
-       * (activate 안에서 await navigate 하면 같은 SW 의 fetch 와 얽혀 멈출 수 있어
-       *  활성화 완료 뒤로 미룬다) */
-      setTimeout(async () => {
-        try {
-          const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-          wins.forEach((c) => {
-            try { c.navigate(c.url).catch(() => {}); } catch (_) {}
-          });
-        } catch (_) {}
-      }, 80);
-    }
   })());
 });
 
