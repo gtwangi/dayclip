@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v6';
+  const APP_VERSION = 'v7';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -920,10 +920,11 @@
     const m = state.calMonth.getMonth();
     $('#calTitle').textContent = `${y}년 ${m + 1}월`;
     revokeList(state.calUrls);
-    let summary = {};
+    let summary = null;
     try { summary = await DayClipDB.getCalendarSummary(); }
     catch (err) { console.warn('calendar load failed', err); }
-    state.calSummary = summary;
+    const cal = summary || {};
+    state.calSummary = cal;
 
     const firstDow = new Date(y, m, 1).getDay();
     const days = new Date(y, m + 1, 0).getDate();
@@ -934,7 +935,7 @@
     for (let d = 1; d <= days; d++) {
       const dateStr = `${y}-${pad2(m + 1)}-${pad2(d)}`;
       const dow = (firstDow + d - 1) % 7;
-      const item = summary[dateStr];
+      const item = cal[dateStr];
       const cls = ['cal-cell'];
       if (dow === 0) cls.push('sun'); else if (dow === 6) cls.push('sat');
       if (item) cls.push('has');
@@ -959,19 +960,24 @@
       frag.append(cell);
     }
     grid.replaceChildren(frag);
-    updateStorageInfo();
+    /* v7: 방금 받은 요약을 그대로 넘겨 getAllClips() 로 영상 blob 을 다시 읽지 않는다 */
+    updateStorageInfo(summary);
   }
 
-  async function updateStorageInfo() {
+  async function updateStorageInfo(summary) {
     const el = $('#storageUse');
     const note = $('#storageNote');
     let txt = '—';
     let noteTxt = '영상은 서버로 전송되지 않고 이 브라우저(IndexedDB)에만 저장돼요.';
     try {
-      const all = await DayClipDB.getAllClips();
-      const n = all.length;
-      const photoN = all.reduce((s, c) => s + ((c.photos && c.photos.length) || 0), 0);
-      const bytes = all.reduce((s, c) => s + (c.blob ? c.blob.size : 0) + ((c.photos || []).reduce((a, p) => a + (p.blob ? p.blob.size : 0), 0)), 0);
+      const s = summary || await DayClipDB.getCalendarSummary();
+      let n = 0, photoN = 0, bytes = 0;
+      for (const d of Object.keys(s)) {
+        const e = s[d] || {};
+        n += e.count || 0;
+        photoN += e.photoCount || 0;
+        bytes += e.byteSize || 0;
+      }
       txt = n ? `영상 ${n} · 사진 ${photoN} · 약 ${fmtBytes(bytes)}` : '아직 저장된 영상이 없어요';
       if (navigator.storage && navigator.storage.estimate) {
         try {
@@ -1688,6 +1694,9 @@
     if (prev === 'capture') stopCamera();
     if (prev === 'stitch') {
       stopStitchPlayback();
+      /* v7: 이어붙이기 탭을 떠나면 썸네일 object URL 을 해제한다 */
+      revokeList(state.stitchStripUrls);
+      $('#stitchStrip').replaceChildren();
       if (exp.running) cancelExport(); else if (!$('#exportPanel').hidden) resetExportPanel();
     }
     if (name === 'calendar') renderCalendar();

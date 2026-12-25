@@ -100,22 +100,67 @@ const DayClipDB = (() => {
     return (rows || []).sort(byTime);
   }
 
-  async function getClipsInRange(start, end) {
-    const all = await getAllClips();
-    return all.filter((c) => c.date >= start && c.date <= end);
+  /* v7: 영상 blob 은 빼고 가벼운 메타데이터만 복사한다 */
+  function metaOf(c) {
+    const photos = c.photos || [];
+    let byteSize = (c.blob && c.blob.size) || 0;
+    for (const p of photos) byteSize += (p && p.blob && p.blob.size) || 0;
+    return {
+      id: c.id,
+      date: c.date,
+      createdAt: c.createdAt || '',
+      durationSec: +c.duration || 0,
+      photoCount: photos.length,
+      thumb: c.thumb || null,
+      byteSize,
+    };
   }
 
-  /* 날짜별 요약: { 'YYYY-MM-DD': { count, hasPhotos, thumb, id } } */
+  /* date 인덱스 커서로 한 건씩 흘려보낸다 — 전체 레코드를 배열로 쌓지 않는다 */
+  function scanIndex(index, range, onRow) {
+    return new Promise((resolve, reject) => {
+      const req = index.openCursor(range || null);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) { resolve(); return; }
+        try { onRow(cur.value); } catch (err) { reject(err); return; }
+        cur.continue();
+      };
+    });
+  }
+
+  async function getClipsInRange(start, end) {
+    if (!(start <= end)) return [];
+    const db = await open();
+    const t = db.transaction(STORE, 'readonly');
+    const rows = await reqP(t.objectStore(STORE).index('date').getAll(IDBKeyRange.bound(start, end)));
+    return (rows || []).sort(byTime);
+  }
+
+  /* 날짜별 요약: { 'YYYY-MM-DD': { count, hasPhotos, thumb, id, photoCount, durationSec, byteSize } }
+   * v7: date 인덱스 커서로 메타데이터만 집계 — 영상 blob 을 한꺼번에 메모리에 올리지 않는다. */
   async function getCalendarSummary() {
-    const all = await getAllClips();
+    const db = await open();
+    const t = db.transaction(STORE, 'readonly');
+    const index = t.objectStore(STORE).index('date');
     const map = {};
-    for (const c of all) {
-      let e = map[c.date];
-      if (!e) e = map[c.date] = { count: 0, hasPhotos: false, thumb: null, id: null };
+    const picks = {};
+    await scanIndex(index, null, (c) => {
+      const m = metaOf(c);
+      let e = map[m.date];
+      if (!e) e = map[m.date] = { count: 0, hasPhotos: false, thumb: null, id: null, photoCount: 0, durationSec: 0, byteSize: 0 };
       e.count += 1;
-      if (c.photos && c.photos.length) e.hasPhotos = true;
-      if (!e.thumb && c.thumb) { e.thumb = c.thumb; e.id = c.id; }
-    }
+      e.photoCount += m.photoCount;
+      e.durationSec += m.durationSec;
+      e.byteSize += m.byteSize;
+      if (m.photoCount) e.hasPhotos = true;
+      if (m.thumb) {
+        const p = picks[m.date];
+        if (!p || m.createdAt < p.createdAt) picks[m.date] = { id: m.id, createdAt: m.createdAt, thumb: m.thumb };
+      }
+    });
+    for (const d of Object.keys(picks)) { map[d].thumb = picks[d].thumb; map[d].id = picks[d].id; }
     return map;
   }
 

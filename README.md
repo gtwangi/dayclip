@@ -12,7 +12,7 @@
 - `getUserMedia` 실시간 카메라 미리보기 (후면 `environment` 기본, 전면/후면 전환 버튼)
 - 촬영 길이 **1초 / 2초 / 3초(기본) / 4초 / 5초**
 - 촬영은 **항상 카메라 원본(폰 방향) 프레임 그대로** — v6부터 촬영 탭의 `원본 / 9:16 / 16:9` 버튼은 없앴다. 카메라에는 `1920×1080`(16:9) 원본 스트림만 요청(`aspectRatio` 미지정, `resizeMode: 'none'`), 세로로 들면 Android 가 1080×1920(9:16) 풀프레임을 그대로 주고, 실제 `videoWidth × videoHeight` 에 미리보기 박스·녹화·자동 사진·저장 비율을 그대로 맞춰 **검은 여백 0, 크롭 0**: 후면은 카메라 원본 스트림을 그대로 녹화(재인코딩 없음), 전면은 같은 크기 캔버스에 좌우반전만. 비율 선택은 `이어붙이기` 탭의 합본 비율(`9:16` / `16:9`)에만 남김 — 합본은 `drawContain`(무크롭, 여백 허용)
-- 촬영 화면 왼쪽 아래 배지에 `3초 · 1080×1920 · 9:16 · v6` 처럼 **현재 해상도·방향·비율·버전** 표시
+- 촬영 화면 왼쪽 아래 배지에 `3초 · 1080×1920 · 9:16 · v7` 처럼 **현재 해상도·방향·비율·버전** 표시
 - **가로모드 UI (v6)**: 폰을 눕혀 `orientation: landscape` + 짧은 높이(`max-height: 560px`)가 되면 촬영 탭이 2단으로 바뀐다 — 왼쪽에 큰 카메라 미리보기(0px 크롭), 오른쪽에 촬영 길이·자동 사진·셔터/앨범/보관함을 세로로 쌓는다. 상단 바·하단 탭바도 얇게 줄여 세로 공간을 카메라에 넘기고, 보관함·이어붙이기 탭은 560px 기둥으로 가운데 정렬해 가로 넘침 없이 쓸 수 있다
 - **뒤로가기 두 번으로 종료 (v6)**: 메인 `촬영` 화면에서는 history 센티널 한 칸을 유지한다. 뒤로가기 → 열린 시트/라이트박스/재생·내보내기 패널을 먼저 닫고, 다른 탭이면 `촬영` 탭으로 돌아오고, 이미 메인이면 `한 번 더 누르면 종료됩니다` 토스트(2초) 후 **2초 안의 두 번째 뒤로가기만 종료 허용**
 - **미리보기 안정화 (v5)**: `.stage` 크기는 실제 적용값과 2px 이상 달라질 때만 다시 쓰고(불필요한 리레이아웃 0), `#camVideo`·`.stage` 를 GPU 합성 레이어로 고정(`translateZ(0)`·`backface-visibility: hidden`, `disableRemotePlayback`). 라이브 미리보기 **watchdog** 이 1.5초마다 프레임 진행(`currentTime`·`requestVideoFrameCallback`)을 확인해 2.5초 이상 멈추거나 트랙이 ended/muted 면 `srcObject` 재연결 → 그래도 멈추면 `startCamera()` 로 복구(쿨다운·백오프, 콘솔 `dayclip watchdog recover`)
@@ -28,6 +28,7 @@
 - 월간 달력에 영상이 있는 날 썸네일 표시, 여러 개면 개수 배지, 자동 사진이 있으면 카메라 배지
 - 날짜를 누르면 하루 상세 시트: 영상(여러 개 가능) · 자동 사진 크게 보기/개별 다운로드 · 메모 수정 · 개별 다운로드 · 삭제(페이지 내 확인, `confirm()` 미사용)
 - 저장공간 사용량 표시(IndexedDB 용량 + `navigator.storage.estimate()`)와 백업 안내
+- **가벼운 달력 조회 (v7)**: 달력 요약은 `date` 인덱스 커서로 한 건씩 읽어 `{ id, date, durationSec, photoCount, thumb, byteSize }` 메타데이터만 집계한다(영상 blob 을 한꺼번에 메모리에 올리지 않음). 용량 표시도 이 요약을 그대로 재사용해 `getAllClips()` 를 두 번 부르지 않는다. 이어붙이기 기간 조회도 `date` 인덱스 범위(`IDBKeyRange.bound(start, end)`)로 해당 기간만 읽고, 탭을 떠나면 썸네일 object URL 을 해제한다
 
 ### 3. 이어붙이기 (릴)
 - 기간: `이번 달` / `최근 30일` / `올해` / `전체` / `직접 선택(시작~종료일)`
@@ -39,7 +40,7 @@
 
 ## PWA
 - `manifest.json`: 이름 `하루 3초`, `display: standalone`, 192/512(마스커블 포함) PNG 아이콘
-- `sw.js`: cache-first, 버전 캐시(`dayclip-v6`) — 페이지 로드 때 `registration.update()` 로 즉시 업데이트 확인, 새 SW 가 제어권을 잡으면 `app.js` 의 `controllerchange` 핸들러가 한 번만 새로고침(SW `activate` 의 중복 `clients.navigate` 제거), 첫 로드 후 완전 오프라인
+- `sw.js`: cache-first, 버전 캐시(`dayclip-v7`) — 페이지 로드 때 `registration.update()` 로 즉시 업데이트 확인, 새 SW 가 제어권을 잡으면 `app.js` 의 `controllerchange` 핸들러가 한 번만 새로고침(SW `activate` 의 중복 `clients.navigate` 제거), 첫 로드 후 완전 오프라인
 - 모바일 우선 UI: Pretendard/시스템 한글 산세리프, 라이트/다크 테마(`prefers-color-scheme`), 하단 3탭 바(`촬영 · 보관함 · 이어붙이기`), `env(safe-area-inset-bottom)` 대응, 터치 영역 44px 이상
 
 ## 파일 구성
