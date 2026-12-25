@@ -166,15 +166,17 @@ svg { display: block; }
 }
 .stage {
   position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
   height: 100%;
   aspect-ratio: 9 / 16;
   max-width: 100%;
+  max-height: 100%;
   border-radius: 26px;
   overflow: hidden;
   background: #17120e;
   box-shadow: var(--shadow);
 }
-.stage.ar-landscape { height: auto; width: 100%; aspect-ratio: 16 / 9; }
 #camVideo {
   position: absolute; inset: 0;
   width: 100%; height: 100%;
@@ -238,7 +240,8 @@ svg { display: block; }
 .seg.scroll::-webkit-scrollbar { display: none; }
 .seg.scroll button { flex: 1 0 auto; padding: 0 13px; font-size: 13px; }
 
-.row2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.row2 { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; }
+#aspectSeg button { min-width: 50px; padding: 0 10px; }
 .photo-select { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .photo-select select {
   appearance: none; -webkit-appearance: none;

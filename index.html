@@ -40,7 +40,7 @@
     <!-- ================= 촬영 ================= -->
     <section id="tab-capture" class="tab-panel active" data-tab="capture" aria-label="촬영">
       <div class="stage-wrap">
-        <div id="stage" class="stage ar-portrait">
+        <div id="stage" class="stage">
           <video id="camVideo" autoplay playsinline muted></video>
           <div class="stage-shade" aria-hidden="true"></div>
 
@@ -60,7 +60,7 @@
           </div>
 
           <div class="stage-bottom">
-            <span id="stageHint" class="chip">3초 · 9:16</span>
+            <span id="stageHint" class="chip">3초 · v4</span>
           </div>
         </div>
       </div>
@@ -75,8 +75,9 @@
         </div>
 
         <div class="row2">
-          <div class="seg compact" id="aspectSeg" role="radiogroup" aria-label="화면 비율">
-            <button type="button" role="radio" aria-checked="true" data-aspect="9:16">9:16</button>
+          <div class="seg compact" id="aspectSeg" role="radiogroup" aria-label="화면 비율 (원본 자동 기본)">
+            <button type="button" role="radio" aria-checked="true" data-aspect="native" title="카메라 원본 비율 그대로 (자동)">원본</button>
+            <button type="button" role="radio" aria-checked="false" data-aspect="9:16">9:16</button>
             <button type="button" role="radio" aria-checked="false" data-aspect="16:9">16:9</button>
           </div>
           <label class="photo-select">
