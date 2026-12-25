@@ -1,0 +1,20 @@
+{
+  "name": "하루 3초",
+  "short_name": "하루 3초",
+  "description": "온디바이스 1~5초 영상 다이어리 — 서버 없이 이 기기에만 저장됩니다.",
+  "lang": "ko",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f1e9",
+  "theme_color": "#dd5f3a",
+  "categories": ["lifestyle", "photo", "video"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

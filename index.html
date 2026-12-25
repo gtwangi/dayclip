@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>하루 3초 — 온디바이스 영상 다이어리</title>
+  <meta name="description" content="하루 3초 — 온디바이스 1~5초 영상 다이어리 PWA. 서버 없이 이 기기에만 저장됩니다.">
+  <meta name="theme-color" content="#f6f1e9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#13100d" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="하루 3초">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="21" height="21"><circle cx="12" cy="12" r="7.6" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M10 8.7v6.6l5.3-3.3z" fill="currentColor"/></svg>
+      </span>
+      <div class="brand-text">
+        <strong>하루 3초</strong>
+        <span>온디바이스 영상 다이어리</span>
+      </div>
+    </div>
+    <span class="privacy-chip" title="영상과 사진은 서버로 전송되지 않고 이 기기에만 저장됩니다.">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      기기에만 저장
+    </span>
+  </header>
+
+  <main class="main" id="main">
+
+    <!-- ================= 촬영 ================= -->
+    <section id="tab-capture" class="tab-panel active" data-tab="capture" aria-label="촬영">
+      <div class="stage-wrap">
+        <div id="stage" class="stage ar-portrait">
+          <video id="camVideo" autoplay playsinline muted></video>
+          <div class="stage-shade" aria-hidden="true"></div>
+
+          <div class="stage-top">
+            <span id="mimeBadge" class="chip dark">—</span>
+            <button id="flipBtn" class="round-btn" type="button" aria-label="전면/후면 카메라 전환" title="카메라 전환">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.6-5.7"/><path d="M18 3.2v4h-4"/><path d="M20 12a8 8 0 0 1-13.6 5.7"/><path d="M6 20.8v-4h4"/></svg>
+            </button>
+          </div>
+
+          <div id="recBadge" class="rec-badge" hidden><i></i><span id="recTime">0.0</span></div>
+
+          <div id="camFallback" class="cam-fallback" hidden>
+            <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h1.3l.9-1.5h4.6l.9 1.5h1.3A2.5 2.5 0 0 1 18 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 4 16.5z"/><circle cx="10" cy="12" r="3"/><path d="M3 3l18 18"/></svg>
+            <p id="camFallbackMsg">카메라를 열 수 없어요.</p>
+            <button id="retryCamBtn" class="btn small light" type="button">카메라 다시 시도</button>
+          </div>
+
+          <div class="stage-bottom">
+            <span id="stageHint" class="chip">3초 · 9:16</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls" id="captureControls">
+        <div class="seg" id="durSeg" role="radiogroup" aria-label="촬영 길이">
+          <button type="button" role="radio" aria-checked="false" data-dur="1">1초</button>
+          <button type="button" role="radio" aria-checked="false" data-dur="2">2초</button>
+          <button type="button" role="radio" aria-checked="true" data-dur="3">3초</button>
+          <button type="button" role="radio" aria-checked="false" data-dur="4">4초</button>
+          <button type="button" role="radio" aria-checked="false" data-dur="5">5초</button>
+        </div>
+
+        <div class="row2">
+          <div class="seg compact" id="aspectSeg" role="radiogroup" aria-label="화면 비율">
+            <button type="button" role="radio" aria-checked="true" data-aspect="9:16">9:16</button>
+            <button type="button" role="radio" aria-checked="false" data-aspect="16:9">16:9</button>
+          </div>
+          <label class="photo-select">
+            <span>자동 사진</span>
+            <select id="photoOpt" aria-label="자동 사진 캡처">
+              <option value="off">끄기</option>
+              <option value="start">시작 1장</option>
+              <option value="middle">중간 1장</option>
+              <option value="end">끝 1장</option>
+              <option value="both">시작+끝 2장</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="shutter-row">
+          <button id="importBtn" class="side-btn" type="button" aria-label="갤러리에서 영상 가져오기">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15.5l-4.8-4.8L9 18"/></svg>
+            <span>앨범</span>
+          </button>
+
+          <button id="shutterBtn" class="shutter" type="button" aria-label="촬영 시작">
+            <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+              <circle class="ring-bg" cx="50" cy="50" r="46"></circle>
+              <circle class="ring-fg" id="ringFg" cx="50" cy="50" r="46"></circle>
+            </svg>
+            <span class="shutter-core" id="shutterCore">REC</span>
+          </button>
+
+          <button id="lastBtn" class="side-btn" type="button" aria-label="보관함 열기">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            <span>보관함</span>
+          </button>
+        </div>
+
+        <p class="hint">버튼을 누르면 <b id="hintDur">3초</b>를 찍고 <b id="hintPhoto">중간 1장</b>을 자동으로 사진에 남겨요.</p>
+      </div>
+    </section>
+
+    <!-- ================= 보관함 ================= -->
+    <section id="tab-calendar" class="tab-panel" data-tab="calendar" aria-label="보관함" hidden>
+      <div class="cal-head">
+        <button id="calPrev" class="icon-btn" type="button" aria-label="이전 달">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <h2 id="calTitle">—</h2>
+        <button id="calNext" class="icon-btn" type="button" aria-label="다음 달">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+        <button id="calToday" class="btn tiny" type="button">오늘</button>
+      </div>
+
+      <div class="cal-weekdays" aria-hidden="true">
+        <span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span>
+      </div>
+      <div id="calGrid" class="cal-grid" role="grid" aria-label="월별 영상 달력"></div>
+      <p class="cal-legend">날짜를 누르면 그날의 영상과 자동 사진을 볼 수 있어요.</p>
+
+      <div class="storage-card">
+        <div class="storage-row"><span>이 기기에 저장된 기록</span><strong id="storageUse">계산 중…</strong></div>
+        <p class="storage-note" id="storageNote">영상은 서버로 전송되지 않고 이 브라우저(IndexedDB)에만 저장돼요.</p>
+        <p class="storage-warn">기기를 바꾸거나 브라우저 데이터를 지우면 기록이 사라져요. 소중한 영상은 열어서 <b>다운로드</b>로 백업해 두세요.</p>
+      </div>
+    </section>
+
+    <!-- ================= 이어붙이기 ================= -->
+    <section id="tab-stitch" class="tab-panel" data-tab="stitch" aria-label="이어붙이기" hidden>
+      <div class="stitch-config">
+        <div class="seg scroll" id="rangeSeg" role="radiogroup" aria-label="기간 선택">
+          <button type="button" role="radio" aria-checked="true" data-range="month">이번 달</button>
+          <button type="button" role="radio" aria-checked="false" data-range="30d">최근 30일</button>
+          <button type="button" role="radio" aria-checked="false" data-range="year">올해</button>
+          <button type="button" role="radio" aria-checked="false" data-range="all">전체</button>
+          <button type="button" role="radio" aria-checked="false" data-range="custom">직접 선택</button>
+        </div>
+
+        <div id="customRange" class="custom-range" hidden>
+          <label>시작<input type="date" id="rangeStart"></label>
+          <span>~</span>
+          <label>종료<input type="date" id="rangeEnd"></label>
+        </div>
+
+        <div class="stitch-opts">
+          <div class="seg compact" id="reelAspectSeg" role="radiogroup" aria-label="합본 화면 비율">
+            <button type="button" role="radio" aria-checked="true" data-aspect="9:16">9:16</button>
+            <button type="button" role="radio" aria-checked="false" data-aspect="16:9">16:9</button>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="captionToggle" checked>
+            <span class="switch-ui" aria-hidden="true"></span>
+            <span>날짜 자막</span>
+          </label>
+        </div>
+
+        <p id="stitchSummary" class="stitch-summary">불러오는 중…</p>
+        <div id="stitchStrip" class="stitch-strip" aria-hidden="true"></div>
+
+        <div class="stitch-actions">
+          <button id="stitchPlayBtn" class="btn primary" type="button">▶ 이어보기</button>
+          <button id="exportBtn" class="btn" type="button">합본 영상 저장</button>
+        </div>
+
+        <div id="stitchEmpty" class="empty" hidden>이 기간에는 저장된 영상이 없어요.<br>촬영 탭에서 3초를 먼저 남겨 보세요.</div>
+      </div>
+
+      <div id="stitchPlayer" class="reel-panel" hidden>
+        <div class="reel-stage ar-portrait" id="reelStage">
+          <video id="stitchVideo" playsinline></video>
+          <div id="stitchCaption" class="reel-caption">2026.12.25</div>
+          <div class="reel-top">
+            <span id="stitchCounter" class="chip dark">1 / 1</span>
+            <button id="stitchCloseBtn" class="round-btn small" type="button" aria-label="이어보기 닫기">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="reel-progress"><i id="stitchProgress"></i></div>
+        <div class="reel-controls">
+          <button id="stitchPauseBtn" class="btn small" type="button">일시정지</button>
+          <span id="stitchTime" class="reel-time">0:00 / 0:00</span>
+        </div>
+      </div>
+
+      <div id="exportPanel" class="reel-panel export" hidden>
+        <div class="reel-stage ar-portrait" id="exportStageWrap">
+          <canvas id="exportCanvas" width="720" height="1280"></canvas>
+        </div>
+        <div class="reel-progress"><i id="exportProgress"></i></div>
+        <div class="reel-controls">
+          <span id="exportStatus" class="reel-time">준비 중…</span>
+          <button id="exportCancelBtn" class="btn small" type="button">취소</button>
+        </div>
+        <div id="exportResult" class="export-result" hidden>
+          <video id="reelVideo" controls playsinline></video>
+          <a id="reelDownload" class="btn primary block" download>합본 저장하기</a>
+          <p id="iosNote" class="hint" hidden>아이폰에서는 저장 버튼을 누르면 공유 시트가 열려요. ‘비디오 저장’을 골라 사진 앱에 넣을 수 있어요.</p>
+          <button id="exportResetBtn" class="btn block" type="button">닫기</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="주요 메뉴">
+    <button class="tab-btn active" data-tab="capture" type="button" aria-current="page">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h1.3l.9-1.5h4.6l.9 1.5h1.3A2.5 2.5 0 0 1 18 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 4 16.5z"/><circle cx="11" cy="12" r="3.1"/></svg>
+      <span>촬영</span>
+    </button>
+    <button class="tab-btn" data-tab="calendar" type="button">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span>보관함</span>
+    </button>
+    <button class="tab-btn" data-tab="stitch" type="button">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="12.5" height="14" rx="3"/><path d="M15.5 10.2l5-3v9.6l-5-3z"/></svg>
+      <span>이어붙이기</span>
+    </button>
+  </nav>
+</div>
+
+<!-- 미리보기 / 저장 시트 -->
+<div id="previewSheet" class="overlay sheet-overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="sheet-head">
+      <h2 id="previewTitle">미리보기</h2>
+      <button id="previewClose" class="icon-btn" type="button" aria-label="미리보기 닫기">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <video id="previewVideo" controls playsinline></video>
+    <p id="previewInfo" class="preview-info"></p>
+    <label class="field"><span>한 줄 메모</span>
+      <input id="previewMemo" type="text" maxlength="80" placeholder="오늘의 한 줄 (선택)" autocomplete="off">
+    </label>
+    <label class="field"><span>날짜</span>
+      <input id="previewDate" type="date">
+    </label>
+    <div class="sheet-actions">
+      <button id="previewDiscard" class="btn" type="button">다시 찍기</button>
+      <button id="previewSave" class="btn primary" type="button">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- 하루 상세 시트 -->
+<div id="daySheet" class="overlay sheet-overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dayTitle">
+    <div class="sheet-head">
+      <div>
+        <h2 id="dayTitle">—</h2>
+        <p id="daySub" class="sheet-sub"></p>
+      </div>
+      <button id="dayClose" class="icon-btn" type="button" aria-label="하루 상세 닫기">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="dayBody" class="day-body"></div>
+  </div>
+</div>
+
+<!-- 자동 사진 크게 보기 -->
+<div id="lightbox" class="overlay lightbox" hidden>
+  <div class="lightbox-inner">
+    <img id="lightboxImg" alt="자동 캡처 사진">
+    <div class="lightbox-bar">
+      <span id="lightboxCap"></span>
+      <span class="spacer"></span>
+      <a id="lightboxDl" class="btn small primary" download>다운로드</a>
+      <button id="lightboxClose" class="btn small light" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<input id="fileInput" type="file" accept="video/*" hidden>
+<video id="exportVideo" class="offscreen-video" playsinline></video>
+
+<script src="./db.js" defer></script>
+<script src="./app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+# 하루 3초 (DayClip)
+
+**온디바이스 1~5초 영상 다이어리 PWA** — 서버도, 계정도, 분석 도구도 없습니다.
+찍은 영상과 자동 사진은 전부 브라우저의 IndexedDB에만 저장되고, 한 번 열면 오프라인에서도 동작합니다.
+
+- 라이브: <https://gtwangi.github.io/dayclip/>
+- 기술: 순수 HTML / CSS / JavaScript, 빌드 도구 0, 외부 CDN 0, Service Worker 오프라인 캐시
+
+## 기능
+
+### 1. 촬영 (기본 화면)
+- `getUserMedia` 실시간 카메라 미리보기 (후면 `environment` 기본, 전면/후면 전환 버튼)
+- 촬영 길이 **1초 / 2초 / 3초(기본) / 4초 / 5초**
+- 화면 비율 **9:16(기본) ↔ 16:9**
+- **자동 사진 캡처** — 녹화 중 지정 시점의 프레임을 목표 비율로 크롭해 고화질 JPEG로 함께 저장
+  - `끄기` / `시작 1장` / `중간 1장`(기본) / `끝 1장` / `시작+끝 2장` (선택은 `localStorage`에 저장)
+- 원형 셔터 버튼 + 진행 링 카운트다운, 지정 시간에 자동 정지
+- 촬영 후 **미리보기 / 다시 찍기 / 저장**(한 줄 메모 + 날짜 변경 가능, 기본 오늘)
+- 코덱 자동 감지 (`MediaRecorder.isTypeSupported`): WebM(VP9/VP8) 우선, 미지원 브라우저는 MP4 — 화면 상단 배지에 표시
+- 카메라 권한 거부·카메라 없음 시 안내 + 다시 시도 버튼
+- **앨범(파일 가져오기)**: `<input type="file" accept="video/*">`로 갤러리 영상 추가
+
+### 2. 보관함 (달력)
+- 월간 달력에 영상이 있는 날 썸네일 표시, 여러 개면 개수 배지, 자동 사진이 있으면 카메라 배지
+- 날짜를 누르면 하루 상세 시트: 영상(여러 개 가능) · 자동 사진 크게 보기/개별 다운로드 · 메모 수정 · 개별 다운로드 · 삭제(페이지 내 확인, `confirm()` 미사용)
+- 저장공간 사용량 표시(IndexedDB 용량 + `navigator.storage.estimate()`)와 백업 안내
+
+### 3. 이어붙이기 (릴)
+- 기간: `이번 달` / `최근 30일` / `올해` / `전체` / `직접 선택(시작~종료일)`
+- `날짜 자막 표시(YYYY.MM.DD)` 켜기/끄기, 합본 비율 `9:16` / `16:9`
+- **연속 이어보기 플레이어**: 시간순으로 자동 연결 재생, 날짜 자막 오버레이 + 진행 바 + 일시정지
+- **합본 영상 저장**: 클립을 순서대로 오프스크린 `<canvas>`에 그리고 `canvas.captureStream()` + `MediaRecorder`로 실시간 녹화 → 진행률 표시 → `.webm`/`.mp4` 다운로드
+  - 오디오는 Web Audio(`MediaElementAudioSourceNode`)로 합쳐 시도하고, 실패하거나 무음 클립이면 조용히 영상만 저장
+
+## PWA
+- `manifest.json`: 이름 `하루 3초`, `display: standalone`, 192/512(마스커블 포함) PNG 아이콘
+- `sw.js`: cache-first, 버전 캐시(`dayclip-v1`) — 첫 로드 후 완전 오프라인
+- 모바일 우선 UI: Pretendard/시스템 한글 산세리프, 라이트/다크 테마(`prefers-color-scheme`), 하단 3탭 바(`촬영 · 보관함 · 이어붙이기`), `env(safe-area-inset-bottom)` 대응, 터치 영역 44px 이상
+
+## 파일 구성
+```
+index.html      화면 마크업 (3탭 + 미리보기/상세 시트 + 라이트박스)
+styles.css      스타일 (라이트/다크)
+app.js          촬영·달력·이어붙이기·합본 내보내기 로직
+db.js           IndexedDB 래퍼 (clips 스토어, date 인덱스)
+manifest.json   PWA 매니페스트
+sw.js           오프라인 캐시 서비스 워커
+icons/          앱 아이콘 (Pillow로 생성)
+.nojekyll       GitHub Pages Jekyll 비활성화
+```
+
+## 데이터 모델 (IndexedDB `dayclip` / store `clips`)
+| 필드 | 설명 |
+|---|---|
+| `id` | UUID |
+| `date` | `YYYY-MM-DD` (사용자 지정 가능) |
+| `createdAt` | ISO 시각 |
+| `memo` | 한 줄 메모 |
+| `blob`, `mime` | 영상 Blob과 MIME |
+| `duration` | 초 (1~5, 가져온 영상은 실제 길이) |
+| `aspect` | `9:16` 또는 `16:9` |
+| `photos` | 자동 사진 배열 `{ blob, label, text, at }` |
+| `thumb` | 달력·릴 목록용 JPEG 썸네일 |
+| `source` | `camera` 또는 `import` |
+
+## 브라우저 지원 · 한계
+- **Android Chrome / Samsung Internet (Galaxy Fold 등)**: 카메라 녹화 WebM(VP9→VP8), 합본 WebM. 가장 매끄럽습니다.
+- **iOS Safari 15+**: 카메라 녹화·합본 모두 **MP4**(`video/mp4`)로 자동 전환됩니다. 다운로드는 `<a download>` 대신 공유 시트가 열려 ‘비디오 저장’으로 사진 앱에 넣습니다. iOS는 WebM 재생이 안 되므로 외부에서 가져온 WebM 파일은 재생되지 않을 수 있습니다.
+- 카메라·마이크는 HTTPS(또는 localhost)에서만 열립니다. GitHub Pages는 HTTPS입니다.
+- `IndexedDB`는 브라우저/기기별로 분리됩니다. **기기를 바꾸거나 브라우저 데이터를 지우면 기록이 사라지므로**, 소중한 영상은 보관함에서 개별 다운로드로 백업하세요. (클라우드 동기화·계정 없음)
+- 합본 내보내기는 실시간 녹화라 클립 길이의 합만큼 시간이 걸립니다.
+- MediaRecorder로 만든 WebM은 길이 메타데이터가 없을 수 있어, 일부 플레이어에서 총 길이가 ∞로 표시될 수 있습니다(재생·저장은 정상). 길이 표시가 꼭 필요하면 MP4를 쓰는 iOS Safari나 외부 변환 도구를 이용하세요.
+- HEVC(아이폰 .mov 원본 등)처럼 브라우저가 디코딩하지 못하는 코덱은 가져오기가 거부됩니다.
+
+## 개인정보
+- 서버 업로드 없음 · 분석/추적 없음 · 외부 CDN/폰트/스크립트 없음
+- Service Worker는 같은 출처(same-origin) 정적 파일만 캐시합니다.
