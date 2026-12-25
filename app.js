@@ -907,6 +907,7 @@
     $('#stitchPlayer').hidden = false;
     $('#stitchPlayBtn').textContent = '⟲ 처음부터';
     applyCaptionVisibility();
+    try { $('#stitchPlayer').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
     playStitchClip(0);
   }
 

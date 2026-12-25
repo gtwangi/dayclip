@@ -34,7 +34,7 @@
 
 ## PWA
 - `manifest.json`: 이름 `하루 3초`, `display: standalone`, 192/512(마스커블 포함) PNG 아이콘
-- `sw.js`: cache-first, 버전 캐시(`dayclip-v1`) — 첫 로드 후 완전 오프라인
+- `sw.js`: cache-first, 버전 캐시(`dayclip-v2`) — 첫 로드 후 완전 오프라인
 - 모바일 우선 UI: Pretendard/시스템 한글 산세리프, 라이트/다크 테마(`prefers-color-scheme`), 하단 3탭 바(`촬영 · 보관함 · 이어붙이기`), `env(safe-area-inset-bottom)` 대응, 터치 영역 44px 이상
 
 ## 파일 구성
