@@ -1,5 +1,5 @@
 /* 하루 3초 — Service Worker (cache-first, 오프라인 동작) */
-const CACHE = 'dayclip-v8';
+const CACHE = 'dayclip-v9';
 const ASSETS = [
   './',
   './index.html',

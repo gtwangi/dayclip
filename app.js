@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v8';
+  const APP_VERSION = 'v9';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -1711,7 +1711,7 @@
   }
 
   /* =========================================================
-   *  뒤로가기 두 번으로 종료 (v6 → v8)
+   *  뒤로가기 두 번으로 종료 (v6 → v9)
    *  - 메인(촬영) 화면에서는 history 센티널 한 칸을 쌓아 둔다.
    *  - 뒤로가기(popstate)로 센티널이 빠지면:
    *      1) 열린 시트·라이트박스·재생/내보내기 패널이 있으면 그것만 닫고 센티널 재무장
@@ -1721,15 +1721,22 @@
    *         한 번 더 누르면 브라우저·설치형 앱(WebAPK)이 앱을 그대로 닫는다.
    *         2초가 지나면 센티널을 다시 쌓아 다음 뒤로가기부터 같은 흐름을 반복한다.
    *
-   *  v8에서 바꾼 것:
-   *   - v6/v7 은 첫 뒤로가기 직후 센티널을 바로 다시 쌓고 두 번째 뒤로가기에서 history.back() 을 불렀다.
-   *     그런데 안드로이드 설치형 PWA(스탠드얼론)에서는 스크립트의 history.back() 이 앱을 닫지 못한다
-   *     (물리 뒤로가기만, 그것도 히스토리가 비어 있을 때만 앱이 닫힌다). 그래서 토스트만 뜨고
-   *     앱은 계속 열려 있었다.
-   *   - 크롬의 history manipulation intervention 은 사용자 제스처 없이 쌓은 항목을 뒤로가기에서
-   *     건너뛸 수 있다. 그래서 touchstart·pointerdown·click·keydown 이 올 때마다 센티널을
-   *     확인해 무장한다(제스처가 오면 같은 문서 항목의 skippable 표시도 함께 지워진다).
-   *     리스너는 성공 여부와 무관하게 유지한다(pushState 가 실패해도 다음 제스처에 다시 시도).
+   *  v9에서 바꾼 것 — 크롬 history manipulation intervention(스킵 가능 항목) 대응 재설계:
+   *   - v8 은 init() 에서 사용자 제스처 없이 pushState 를 먼저 쌓았다. 크롬/삼성 브라우저는
+   *     제스처 없이 쌓인 항목을 skippable 로 표시하고, 뒤로가기 때 그 항목을 건너뛰어
+   *     popstate 없이 앱을 바로 닫아 버렸다(갤럭시 Z 폴드7 실기기: "터치해도 바로꺼짐").
+   *     게다가 v8 의 onSentinelGesture 는 history.state.dayclipRoot 가 이미 true 라
+   *     "무장됨"으로 보고 아무것도 하지 않아, 제스처 센티널로 업그레이드되지 않았다.
+   *   - v9 부터는 로드 직후(제스처 없이) 센티널을 쌓지 않는다. 첫 실제 제스처
+   *     (touchend·pointerup·click·keydown — user activation 을 주는 이벤트)에서
+   *     `{ dayclipRoot: true, g: true }` 를 한 번 쌓는다. 이 항목은 제스처 안에서 만들어져
+   *     skippable 이 아니다. g:true 가 이미 있으면 다시 쌓지 않는다(연타해도 history.length 불변).
+   *   - touchstart·pointerdown 은 user activation 으로 인정되지 않아 여기서 쌓으면 다시
+   *     skippable 이 되므로 듣지 않는다.
+   *   - 뒤로가기 직후의 재무장(scheduleRearm·시트 닫기·탭 복귀)은 제스처가 아니므로
+   *     `{ dayclipRoot: true }` (g 없음 = 구형/스킵 가능) 로 쌓는다. 그 위에 다음 제스처가
+   *     g:true 센티널을 한 칸 더 올리고, 뒤로가기가 구형 센티널에 닿으면 popstate 에서
+   *     조용히 한 칸 더 내려가 기본 항목에서 토스트·재무장을 처리한다(3번 눌러야 닫히는 일 방지).
    *  - 탭 전환·시트 열기는 history 를 건드리지 않는다(일반 동작 그대로).
    * ========================================================= */
   const BACK_EXIT_WINDOW = 2000;
@@ -1737,10 +1744,15 @@
 
   const layerOpen = (sel) => { const el = $(sel); return !!el && !el.hidden; };
   const rootSentinelArmed = () => !!(history.state && history.state.dayclipRoot);
+  const rootSentinelGestureArmed = () => !!(history.state && history.state.dayclipRoot && history.state.g);
+  /* 제스처 없이 재무장된(스킵 가능할 수 있는) 구형 센티널 위에 현재 서 있는 상태 */
+  const onStaleSentinel = () => !!(history.state && history.state.dayclipRoot && !history.state.g);
 
-  function armRootSentinel() {
-    if (rootSentinelArmed()) return true;
-    try { history.pushState({ dayclipRoot: true }, ''); return true; } catch (_) { return false; }
+  /* gesture=true: 실제 제스처 핸들러 안에서만 호출 — user activation 이 붙은 항목을 쌓는다.
+   * gesture=false: popstate 직후 재무장 — g 없는 항목을 쌓고, 다음 제스처가 위에 g:true 를 올린다. */
+  function armRootSentinel(gesture) {
+    if (gesture ? rootSentinelGestureArmed() : rootSentinelArmed()) return true;
+    try { history.pushState(gesture ? { dayclipRoot: true, g: true } : { dayclipRoot: true }, ''); return true; } catch (_) { return false; }
   }
 
   function cancelRearm() {
@@ -1753,20 +1765,30 @@
     cancelRearm();
     backRearmTimer = setTimeout(() => {
       backRearmTimer = 0;
-      armRootSentinel();
+      armRootSentinel(false);
     }, BACK_EXIT_WINDOW);
   }
 
-  /* 터치·클릭·키 입력이 한 번이라도 오면 센티널을 확인해 무장한다.
-   * (종료 창으로 센티널을 비워 둔 2초 동안은 재무장하지 않는다 — 두 번째 뒤로가기로 닫히도록) */
-  function onSentinelGesture() {
+  /* 제스처(touchend·pointerup·click·keydown)가 오면 제스처 센티널을 확인해 무장한다.
+   * - 이미 g:true 센티널이면 아무것도 하지 않는다(연타해도 히스토리가 늘지 않음)
+   * - 구형(g 없는) 센티널이면 위에 g:true 항목을 새로 쌓아 업그레이드한다
+   * - 종료 창으로 센티널을 비워 둔 2초 동안은 재무장하지 않는다 — 두 번째 뒤로가기로 닫히도록 */
+  function onSentinelGesture(e) {
     if (backRearmTimer) return;
-    if (!rootSentinelArmed()) armRootSentinel();
+    if (rootSentinelGestureArmed()) return;
+    if (e && e.type === 'keydown') {
+      /* Tab·Esc·수정 키는 user activation 이 아니다 — 여기서 쌓으면 다시 skippable 이 된다 */
+      if (e.repeat || e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control'
+        || e.key === 'Alt' || e.key === 'Meta' || e.key === 'CapsLock' || e.key === 'Dead' || e.key === 'Unidentified') return;
+    }
+    armRootSentinel(true);
   }
 
   function hookSentinelGestures() {
-    window.addEventListener('touchstart', onSentinelGesture, { passive: true });
-    window.addEventListener('pointerdown', onSentinelGesture, { passive: true });
+    /* user activation 을 주는 이벤트만: touchend · pointerup · click · keydown
+     * (touchstart·pointerdown 은 activation 전이라 여기서 쌓으면 skippable 이 된다) */
+    window.addEventListener('touchend', onSentinelGesture, { passive: true });
+    window.addEventListener('pointerup', onSentinelGesture, { passive: true });
     window.addEventListener('click', onSentinelGesture, { passive: true });
     window.addEventListener('keydown', onSentinelGesture);
   }
@@ -1791,15 +1813,23 @@
   }
 
   function onBackPopState() {
-    if (closeTopLayer()) { cancelRearm(); armRootSentinel(); return; }
-    if (state.tab !== 'capture') { cancelRearm(); switchTab('capture'); armRootSentinel(); return; }
+    if (closeTopLayer()) { cancelRearm(); armRootSentinel(false); return; }
+    if (state.tab !== 'capture') { cancelRearm(); switchTab('capture'); armRootSentinel(false); return; }
 
     if (state.recording || state.recPending) {
       /* 촬영 중에는 닫지 않는다 — 센티널만 다시 쌓아 둔다 */
       cancelRearm();
-      armRootSentinel();
+      armRootSentinel(false);
       toast('촬영 중에는 닫을 수 없어요', 1500);
       return;
+    }
+
+    /* 제스처 센티널(g:true)이 구형 센티널(g 없음) 위에 겹쳐 있던 경우:
+     * 방금 뒤로가기는 위의 제스처 센티널만 벗겨낸 것이라, 구형 센티널도 조용히 벗겨
+     * 기본 항목으로 내려간다. 이어서 오는 popstate 가 토스트·재무장을 처리한다. */
+    if (onStaleSentinel()) {
+      cancelRearm();
+      try { history.back(); return; } catch (_) {}
     }
 
     /* 메인 촬영 화면: 센티널을 비워 두고(BACK_EXIT_WINDOW) 그 사이 두 번째 뒤로가기로 종료 */
@@ -1996,15 +2026,16 @@
     updateCaptureLabels();
     updateRecUI();
 
-    /* 뒤로가기 두 번으로 종료: 센티널 무장 + popstate/pageshow 처리 */
+    /* 뒤로가기 두 번으로 종료: popstate/pageshow 처리.
+     * v9 부터 로드 직후에는 센티널을 쌓지 않는다(제스처 없이 쌓으면 skippable 이 되어
+     * 뒤로가기에서 건너뛰어진다). 첫 제스처에서 hookSentinelGestures 가 g:true 센티널을 올린다. */
     window.addEventListener('popstate', onBackPopState);
     window.addEventListener('pageshow', (e) => {
       if (!e.persisted) return;
       cancelRearm();
-      armRootSentinel();
+      armRootSentinel(false);
     });
     hookSentinelGestures();
-    armRootSentinel();
 
     registerSW();
     startCamera();
