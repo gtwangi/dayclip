@@ -591,11 +591,12 @@ svg { display: block; }
 .lightbox-bar .spacer { flex: 1; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 90;
+  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 120;
   max-width: 86vw;
-  padding: 10px 16px; border-radius: 999px;
+  padding: 11px 18px; border-radius: 999px;
   background: rgba(30, 22, 16, 0.94); color: #fff;
-  font-size: 13px; font-weight: 600; text-align: center;
+  font-size: 14px; font-weight: 700; text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
   opacity: 0; pointer-events: none;
   transform: translate(-50%, 10px);
   transition: opacity 0.2s, transform 0.2s;
@@ -641,11 +642,14 @@ svg { display: block; }
   .hint { display: none; }
 }
 
-/* ---------- 가로모드 (v6): 폰을 눕혔을 때(짧은 높이) ----------
+/* ---------- 가로모드 (v6 → v8): 폰·폴더블을 눕혔을 때 ----------
    촬영 탭은 왼쪽 큰 카메라 미리보기 + 오른쪽에 촬영 길이·자동 사진·셔터/앨범/보관함을 세로로 쌓는다.
    상단 바·하단 탭바는 얇게 줄여 세로 공간을 카메라에 넘긴다.
-   보관함·이어붙이기 탭은 560px 기둥으로 가운데 정렬해 그대로 읽고 스크롤한다. */
-@media (orientation: landscape) and (max-height: 560px) {
+   보관함·이어붙이기 탭은 560px 기둥으로 가운데 정렬해 그대로 읽고 스크롤한다.
+   v6 는 max-height: 560px 만 걸어 폴드7 커버(약 915×412)만 2단이었고, 펼친 가로(약 960×780)는
+   빠졌다. v8 은 폭 560px 이상 + 높이 1024px 이하의 가로 화면 전체에 2단을 적용한다.
+   (manifest.json orientation: any 로 설치형 PWA 도 회전 허용) */
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 1024px) {
   .app { max-width: 100%; }
 
   .topbar {
@@ -680,7 +684,7 @@ svg { display: block; }
   }
   #tab-capture .stage { border-radius: 18px; }
   #captureControls {
-    flex: 0 0 clamp(232px, 34vw, 300px);
+    flex: 0 0 clamp(232px, 34vw, 340px);
     justify-content: center;
     gap: 8px;
     min-width: 0;
@@ -715,7 +719,22 @@ svg { display: block; }
   #tab-stitch .stitch-batch .btn { min-height: 34px; }
   #tab-stitch .strip-item { width: 42px; height: 58px; }
   #tab-stitch .stitch-actions .btn { min-height: 40px; }
-  .reel-stage.ar-portrait { height: min(46dvh, 220px); }
+  .reel-stage.ar-portrait { height: min(46dvh, 300px); }
 
-  .toast { bottom: calc(52px + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(56px + env(safe-area-inset-bottom)); }
+}
+
+/* 가로모드 중 세로가 넉넉한 화면(폴드 펼침 등, 높이 641px 이상): 압축을 풀어 크게 */
+@media (orientation: landscape) and (min-width: 560px) and (min-height: 641px) and (max-height: 1024px) {
+  #tab-calendar .cal-cell { aspect-ratio: 1 / 1; min-height: 44px; }
+  #tab-calendar .cal-head h2 { font-size: 18px; }
+  #tab-calendar .icon-btn { width: 44px; height: 44px; }
+  #tab-stitch .strip-item { width: 52px; height: 76px; }
+  .reel-stage.ar-portrait { height: min(46dvh, 360px); }
+  #captureControls { gap: 12px; }
+  #captureControls .seg button { min-height: 44px; font-size: 14px; }
+  #captureControls .photo-select select { height: 44px; }
+  #captureControls .shutter { width: 92px; height: 92px; }
+  #captureControls .shutter-core { width: 66px; height: 66px; }
+  #captureControls .side-btn { min-height: 52px; }
 }

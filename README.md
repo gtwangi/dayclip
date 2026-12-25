@@ -12,9 +12,9 @@
 - `getUserMedia` 실시간 카메라 미리보기 (후면 `environment` 기본, 전면/후면 전환 버튼)
 - 촬영 길이 **1초 / 2초 / 3초(기본) / 4초 / 5초**
 - 촬영은 **항상 카메라 원본(폰 방향) 프레임 그대로** — v6부터 촬영 탭의 `원본 / 9:16 / 16:9` 버튼은 없앴다. 카메라에는 `1920×1080`(16:9) 원본 스트림만 요청(`aspectRatio` 미지정, `resizeMode: 'none'`), 세로로 들면 Android 가 1080×1920(9:16) 풀프레임을 그대로 주고, 실제 `videoWidth × videoHeight` 에 미리보기 박스·녹화·자동 사진·저장 비율을 그대로 맞춰 **검은 여백 0, 크롭 0**: 후면은 카메라 원본 스트림을 그대로 녹화(재인코딩 없음), 전면은 같은 크기 캔버스에 좌우반전만. 비율 선택은 `이어붙이기` 탭의 합본 비율(`9:16` / `16:9`)에만 남김 — 합본은 `drawContain`(무크롭, 여백 허용)
-- 촬영 화면 왼쪽 아래 배지에 `3초 · 1080×1920 · 9:16 · v7` 처럼 **현재 해상도·방향·비율·버전** 표시
-- **가로모드 UI (v6)**: 폰을 눕혀 `orientation: landscape` + 짧은 높이(`max-height: 560px`)가 되면 촬영 탭이 2단으로 바뀐다 — 왼쪽에 큰 카메라 미리보기(0px 크롭), 오른쪽에 촬영 길이·자동 사진·셔터/앨범/보관함을 세로로 쌓는다. 상단 바·하단 탭바도 얇게 줄여 세로 공간을 카메라에 넘기고, 보관함·이어붙이기 탭은 560px 기둥으로 가운데 정렬해 가로 넘침 없이 쓸 수 있다
-- **뒤로가기 두 번으로 종료 (v6)**: 메인 `촬영` 화면에서는 history 센티널 한 칸을 유지한다. 뒤로가기 → 열린 시트/라이트박스/재생·내보내기 패널을 먼저 닫고, 다른 탭이면 `촬영` 탭으로 돌아오고, 이미 메인이면 `한 번 더 누르면 종료됩니다` 토스트(2초) 후 **2초 안의 두 번째 뒤로가기만 종료 허용**
+- 촬영 화면 왼쪽 아래 배지에 `3초 · 1080×1920 · 9:16 · v8` 처럼 **현재 해상도·방향·비율·버전** 표시
+- **가로모드 UI (v6 → v8)**: 폰·폴더블을 눕혀 `orientation: landscape` + 폭 560px 이상 + 높이 1024px 이하가 되면 촬영 탭이 2단으로 바뀐다 — 왼쪽에 큰 카메라 미리보기(0px 크롭), 오른쪽에 촬영 길이·자동 사진·셔터/앨범/보관함을 세로로 쌓는다. 상단 바·하단 탭바도 얇게 줄여 세로 공간을 카메라에 넘기고, 보관함·이어붙이기 탭은 560px 기둥으로 가운데 정렬해 가로 넘침 없이 쓸 수 있다. v6 은 `max-height: 560px` 만 걸어 폴드7 커버 가로만 2단이었고 펼친 가로(약 960×780)는 빠졌는데, v8 은 높이 1024px 까지 넓혀 커버·펼침 모두 2단이고 `manifest.json` 의 `orientation: any` 로 설치형 PWA(WebAPK)도 회전을 막지 않는다
+- **뒤로가기 두 번으로 종료 (v6 → v8)**: 메인 `촬영` 화면에서는 history 센티널 한 칸을 유지한다. 뒤로가기 → 열린 시트/라이트박스/재생·내보내기 패널을 먼저 닫고, 다른 탭이면 `촬영` 탭으로 돌아오고, 이미 메인이면 `한 번 더 누르면 종료됩니다` 토스트와 함께 센티널을 비우고 2초 뒤 다시 쌓는다 — 그 2초 안의 두 번째 뒤로가기는 히스토리 맨 앞에서 브라우저·설치형 앱이 앱을 닫는다(v6/v7 의 `history.back()` 은 안드로이드 설치형 PWA 에서 앱을 닫지 못했다). 첫 터치·클릭·키 입력이 오면 센티널을 다시 확인해 무장한다(크롬 history manipulation intervention 대응)
 - **미리보기 안정화 (v5)**: `.stage` 크기는 실제 적용값과 2px 이상 달라질 때만 다시 쓰고(불필요한 리레이아웃 0), `#camVideo`·`.stage` 를 GPU 합성 레이어로 고정(`translateZ(0)`·`backface-visibility: hidden`, `disableRemotePlayback`). 라이브 미리보기 **watchdog** 이 1.5초마다 프레임 진행(`currentTime`·`requestVideoFrameCallback`)을 확인해 2.5초 이상 멈추거나 트랙이 ended/muted 면 `srcObject` 재연결 → 그래도 멈추면 `startCamera()` 로 복구(쿨다운·백오프, 콘솔 `dayclip watchdog recover`)
 - **자동 사진 캡처** — 녹화 중 지정 시점의 프레임을 원본 비율 그대로(무크롭) 고화질 JPEG로 함께 저장
   - `끄기` / `시작 1장` / `중간 1장`(기본) / `끝 1장` / `시작+끝 2장` (선택은 `localStorage`에 저장)
@@ -39,8 +39,8 @@
   - 오디오는 Web Audio(`MediaElementAudioSourceNode`)로 합쳐 시도하고, 실패하거나 무음 클립이면 조용히 영상만 저장
 
 ## PWA
-- `manifest.json`: 이름 `하루 3초`, `display: standalone`, 192/512(마스커블 포함) PNG 아이콘
-- `sw.js`: cache-first, 버전 캐시(`dayclip-v7`) — 페이지 로드 때 `registration.update()` 로 즉시 업데이트 확인, 새 SW 가 제어권을 잡으면 `app.js` 의 `controllerchange` 핸들러가 한 번만 새로고침(SW `activate` 의 중복 `clients.navigate` 제거), 첫 로드 후 완전 오프라인
+- `manifest.json`: 이름 `하루 3초`, `display: standalone`, `orientation: any`(v8 — v7까지는 `portrait` 이라 설치형 PWA 가 세로로 고정됐다), 192/512(마스커블 포함) PNG 아이콘
+- `sw.js`: cache-first, 버전 캐시(`dayclip-v8`) — 페이지 로드 때 `registration.update()` 로 즉시 업데이트 확인, 새 SW 가 제어권을 잡으면 `app.js` 의 `controllerchange` 핸들러가 한 번만 새로고침(SW `activate` 의 중복 `clients.navigate` 제거), 첫 로드 후 완전 오프라인
 - 모바일 우선 UI: Pretendard/시스템 한글 산세리프, 라이트/다크 테마(`prefers-color-scheme`), 하단 3탭 바(`촬영 · 보관함 · 이어붙이기`), `env(safe-area-inset-bottom)` 대응, 터치 영역 44px 이상
 
 ## 파일 구성

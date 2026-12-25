@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v7';
+  const APP_VERSION = 'v8';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -238,10 +238,12 @@
     }
   }
 
-  /* resize·visualViewport 이벤트가 연달아 와도 프레임당 한 번만 맞춘다 */
-  function scheduleFitStage() {
+  /* resize·visualViewport 이벤트가 연달아 와도 프레임당 한 번만 맞춘다.
+   * force=true 는 회전(orientationchange)처럼 레이아웃이 통째로 바뀔 때만 쓴다
+   * (resize 리스너가 Event 를 그대로 넘기지 않도록 화살표 함수로 감싼다). */
+  function scheduleFitStage(force = false) {
     if (stageFitRaf) return;
-    stageFitRaf = requestAnimationFrame(() => { stageFitRaf = 0; fitStage(); });
+    stageFitRaf = requestAnimationFrame(() => { stageFitRaf = 0; fitStage(force); });
   }
 
   /* 카메라 메타데이터(loadedmetadata)나 회전(resize)으로 실제 해상도가 정해질 때마다
@@ -1709,36 +1711,64 @@
   }
 
   /* =========================================================
-   *  뒤로가기 두 번으로 종료 (v6)
-   *  - 메인(촬영) 화면에서는 history 센티널 한 칸을 항상 쌓아 둔다.
+   *  뒤로가기 두 번으로 종료 (v6 → v8)
+   *  - 메인(촬영) 화면에서는 history 센티널 한 칸을 쌓아 둔다.
    *  - 뒤로가기(popstate)로 센티널이 빠지면:
    *      1) 열린 시트·라이트박스·재생/내보내기 패널이 있으면 그것만 닫고 센티널 재무장
    *      2) 다른 탭(보관함·이어붙이기)에 있으면 촬영 탭으로 돌아가고 센티널 재무장
-   *      3) 이미 메인 촬영 화면이면 — 2초 안의 두 번째 뒤로가기만 종료 허용,
-   *         그 외에는 센티널을 다시 쌓고 `한 번 더 누르면 종료됩니다` 토스트
+   *      3) 이미 메인 촬영 화면이면 — `한 번 더 누르면 종료됩니다` 토스트를 띄우고
+   *         센티널을 바로 다시 쌓지 않는다. 그 상태(히스토리 맨 앞)에서 2초 안에 뒤로가기를
+   *         한 번 더 누르면 브라우저·설치형 앱(WebAPK)이 앱을 그대로 닫는다.
+   *         2초가 지나면 센티널을 다시 쌓아 다음 뒤로가기부터 같은 흐름을 반복한다.
+   *
+   *  v8에서 바꾼 것:
+   *   - v6/v7 은 첫 뒤로가기 직후 센티널을 바로 다시 쌓고 두 번째 뒤로가기에서 history.back() 을 불렀다.
+   *     그런데 안드로이드 설치형 PWA(스탠드얼론)에서는 스크립트의 history.back() 이 앱을 닫지 못한다
+   *     (물리 뒤로가기만, 그것도 히스토리가 비어 있을 때만 앱이 닫힌다). 그래서 토스트만 뜨고
+   *     앱은 계속 열려 있었다.
+   *   - 크롬의 history manipulation intervention 은 사용자 제스처 없이 쌓은 항목을 뒤로가기에서
+   *     건너뛸 수 있다. 그래서 touchstart·pointerdown·click·keydown 이 올 때마다 센티널을
+   *     확인해 무장한다(제스처가 오면 같은 문서 항목의 skippable 표시도 함께 지워진다).
+   *     리스너는 성공 여부와 무관하게 유지한다(pushState 가 실패해도 다음 제스처에 다시 시도).
    *  - 탭 전환·시트 열기는 history 를 건드리지 않는다(일반 동작 그대로).
    * ========================================================= */
   const BACK_EXIT_WINDOW = 2000;
-  let backLastAt = 0;
-  let backExiting = false;
-  let gestureArmed = false;
+  let backRearmTimer = 0;
 
   const layerOpen = (sel) => { const el = $(sel); return !!el && !el.hidden; };
   const rootSentinelArmed = () => !!(history.state && history.state.dayclipRoot);
+
   function armRootSentinel() {
-    if (rootSentinelArmed()) return;
-    try { history.pushState({ dayclipRoot: true, gesture: gestureArmed }, ''); } catch (_) {}
+    if (rootSentinelArmed()) return true;
+    try { history.pushState({ dayclipRoot: true }, ''); return true; } catch (_) { return false; }
   }
 
-  /* 크롬 계열의 history manipulation intervention 은 ‘사용자 제스처 없이 쌓은 pushState 항목’을
-   * 뒤로가기에서 건너뛸 수 있다. 첫 터치/키 입력 때 제스처 표시가 붙은 센티널을 한 겹 더 쌓아 둔다.
-   * 이미 제스처 센티널이면 다시 쌓지 않아, 새로고침을 반복해도 history 가 늘지 않는다. */
-  function onFirstGesture() {
-    if (gestureArmed && rootSentinelArmed()) return;
-    gestureArmed = true;
-    window.removeEventListener('pointerdown', onFirstGesture);
-    window.removeEventListener('keydown', onFirstGesture);
-    try { history.pushState({ dayclipRoot: true, gesture: true }, ''); } catch (_) {}
+  function cancelRearm() {
+    if (backRearmTimer) { clearTimeout(backRearmTimer); backRearmTimer = 0; }
+  }
+
+  /* 첫 뒤로가기 직후: 센티널 없이 2초를 비워 둔 뒤 다시 쌓는다.
+   * 그 2초 사이의 두 번째 뒤로가기는 히스토리가 비어 있어 앱/탭을 그대로 닫는다. */
+  function scheduleRearm() {
+    cancelRearm();
+    backRearmTimer = setTimeout(() => {
+      backRearmTimer = 0;
+      armRootSentinel();
+    }, BACK_EXIT_WINDOW);
+  }
+
+  /* 터치·클릭·키 입력이 한 번이라도 오면 센티널을 확인해 무장한다.
+   * (종료 창으로 센티널을 비워 둔 2초 동안은 재무장하지 않는다 — 두 번째 뒤로가기로 닫히도록) */
+  function onSentinelGesture() {
+    if (backRearmTimer) return;
+    if (!rootSentinelArmed()) armRootSentinel();
+  }
+
+  function hookSentinelGestures() {
+    window.addEventListener('touchstart', onSentinelGesture, { passive: true });
+    window.addEventListener('pointerdown', onSentinelGesture, { passive: true });
+    window.addEventListener('click', onSentinelGesture, { passive: true });
+    window.addEventListener('keydown', onSentinelGesture);
   }
 
   /* 맨 위에 떠 있는 것 하나만 닫는다 — 닫았으면 true */
@@ -1761,25 +1791,19 @@
   }
 
   function onBackPopState() {
-    if (backExiting) return;
-    if (closeTopLayer()) { backLastAt = 0; armRootSentinel(); return; }
-    if (state.tab !== 'capture') { backLastAt = 0; switchTab('capture'); armRootSentinel(); return; }
+    if (closeTopLayer()) { cancelRearm(); armRootSentinel(); return; }
+    if (state.tab !== 'capture') { cancelRearm(); switchTab('capture'); armRootSentinel(); return; }
 
-    const now = Date.now();
-    const recBlocked = state.recording || state.recPending;
-    if (!recBlocked && backLastAt && now - backLastAt <= BACK_EXIT_WINDOW) {
-      /* 두 번째 뒤로가기 — 종료 허용: 센티널을 다시 쌓지 않고 한 칸 더 나간다 */
-      backLastAt = 0;
-      backExiting = true;
-      try { history.back(); } catch (_) {}
-      /* 뒤로 갈 항목이 없어 페이지가 떠나지 못했다면 잠시 뒤 다시 무장 */
-      setTimeout(() => {
-        if (backExiting && !document.hidden) { backExiting = false; armRootSentinel(); }
-      }, 400);
+    if (state.recording || state.recPending) {
+      /* 촬영 중에는 닫지 않는다 — 센티널만 다시 쌓아 둔다 */
+      cancelRearm();
+      armRootSentinel();
+      toast('촬영 중에는 닫을 수 없어요', 1500);
       return;
     }
-    backLastAt = now;
-    armRootSentinel();
+
+    /* 메인 촬영 화면: 센티널을 비워 두고(BACK_EXIT_WINDOW) 그 사이 두 번째 뒤로가기로 종료 */
+    scheduleRearm();
     toast('한 번 더 누르면 종료됩니다', BACK_EXIT_WINDOW);
   }
 
@@ -1958,9 +1982,9 @@
     const camVideo = $('#camVideo');
     camVideo.addEventListener('loadedmetadata', onCamMeta);
     camVideo.addEventListener('resize', onCamMeta);
-    window.addEventListener('resize', scheduleFitStage);
-    window.addEventListener('orientationchange', () => setTimeout(scheduleFitStage, 120));
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleFitStage);
+    window.addEventListener('resize', () => scheduleFitStage());
+    window.addEventListener('orientationchange', () => setTimeout(() => scheduleFitStage(true), 120));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', () => scheduleFitStage());
     watchVideoFrameCallbacks();
     startCamWatchdog();
 
@@ -1976,12 +2000,11 @@
     window.addEventListener('popstate', onBackPopState);
     window.addEventListener('pageshow', (e) => {
       if (!e.persisted) return;
-      backExiting = false; backLastAt = 0; armRootSentinel();
+      cancelRearm();
+      armRootSentinel();
     });
-    gestureArmed = !!(history.state && history.state.gesture);
+    hookSentinelGestures();
     armRootSentinel();
-    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
-    window.addEventListener('keydown', onFirstGesture);
 
     registerSW();
     startCamera();
