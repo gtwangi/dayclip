@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v5';
+  const APP_VERSION = 'v6';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -66,12 +66,12 @@
   const PHOTO_LABELS = { off: '끄기', start: '시작 1장', middle: '중간 1장', end: '끝 1장', both: '시작+끝 2장' };
 
   let toastTimer = 0;
-  function toast(msg) {
+  function toast(msg, ms = 2500) {
     const t = $('#toast');
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+    toastTimer = setTimeout(() => t.classList.remove('show'), ms);
   }
 
   /* =========================================================
@@ -80,11 +80,7 @@
   const state = {
     tab: 'capture',
     facing: store.get('dayclip.facing', 'environment') === 'user' ? 'user' : 'environment',
-    /* 'native' = 카메라 원본 비율 자동(기본) / '9:16' | '16:9' = 명시 비율(contain, 여백 허용) */
-    aspectMode: (() => {
-      const v = store.get('dayclip.aspectMode', 'native');
-      return v === '9:16' || v === '16:9' ? v : 'native';
-    })(),
+    /* v6: 촬영은 항상 카메라 원본 비율 그대로(0px 크롭) — 비율 선택 없음 */
     camW: 0, camH: 0,
     duration: [1, 2, 3, 4, 5].includes(+store.get('dayclip.dur', 3)) ? +store.get('dayclip.dur', 3) : 3,
     photoOpt: PHOTO_LABELS[store.get('dayclip.photoOpt', 'middle')] ? store.get('dayclip.photoOpt', 'middle') : 'middle',
@@ -212,9 +208,8 @@
     const vw = (video && video.videoWidth) || state.camW || 0;
     const vh = (video && video.videoHeight) || state.camH || 0;
     let rw, rh;
-    if (state.aspectMode === '9:16') { rw = 9; rh = 16; }
-    else if (state.aspectMode === '16:9') { rw = 16; rh = 9; }
-    else if (vw && vh) { rw = vw; rh = vh; }
+    /* v6: 촬영은 항상 카메라 원본 프레임 비율 그대로 (해상도가 들어오기 전에만 9:16 임시값) */
+    if (vw && vh) { rw = vw; rh = vh; }
     else { rw = 9; rh = 16; }
     const availW = wrap.clientWidth;
     const availH = wrap.clientHeight;
@@ -268,7 +263,7 @@
     const vw = (v && v.videoWidth) || state.camW || 0;
     const vh = (v && v.videoHeight) || state.camH || 0;
     if (vw && vh) return `${vw}×${vh} · ${aspectLabel(vw, vh)}`;
-    return state.aspectMode === 'native' ? '카메라 연결 중' : state.aspectMode;
+    return '카메라 연결 중';
   }
 
   async function startCamera() {
@@ -458,12 +453,11 @@
    * ========================================================= */
   function updateCaptureLabels() {
     $('#mimeBadge').textContent = mimeLabel();
-    /* 해상도 + 현재 비율 + 버전(v5)을 한눈에 — 실기기에서 어느 버전이 도는지 바로 확인용 */
+    /* 해상도 + 현재 비율 + 버전(v6)을 한눈에 — 실기기에서 어느 버전이 도는지 바로 확인용 */
     $('#stageHint').textContent = `${state.duration}초 · ${camResText()} · ${APP_VERSION}`;
     $('#hintDur').textContent = `${state.duration}초`;
     $('#hintPhoto').textContent = state.photoOpt === 'off' ? '사진 없음' : PHOTO_LABELS[state.photoOpt];
     $$('#durSeg button').forEach((b) => b.setAttribute('aria-checked', String(+b.dataset.dur === state.duration)));
-    $$('#aspectSeg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.aspect === state.aspectMode)));
     $('#photoOpt').value = state.photoOpt;
     fitStage();
   }
@@ -473,16 +467,6 @@
     $$('#captureControls button, #captureControls select').forEach((el) => { if (el.id !== 'shutterBtn') el.disabled = busy; });
     const flip = $('#flipBtn');
     if (flip) flip.disabled = busy;
-  }
-
-  function setAspect(a) {
-    if (state.recording || state.recPending) return;
-    if (!['native', '9:16', '16:9'].includes(a) || a === state.aspectMode) return;
-    state.aspectMode = a;
-    store.set('dayclip.aspectMode', a);
-    /* 카메라 스트림은 항상 원본 그대로 유지 — 비율 선택은 미리보기 박스·녹화 출력에만 적용하고
-     * 스트림을 다시 열지 않는다(재요청으로 인한 4:3 폴백 방지). */
-    updateCaptureLabels();
   }
 
   function updateRecUI() {
@@ -521,43 +505,22 @@
     return true;
   }
 
-  /* 자동 사진·썸네일: 캔버스에 원본 프레임 전체를 담는다(0px crop).
-   * - aspectMode 'native'(기본): 실제 videoWidth×videoHeight 비율 그대로 — contain 해도 여백 0
-   * - '9:16' / '16:9': 선택한 비율 크기의 캔버스에 contain(여백은 어두운 배경) */
-  function frameCanvas(source, aspectMode, maxLong = 1920, mirror = false) {
+  /* 자동 사진·썸네일: 캔버스에 실제 카메라 프레임(videoWidth×videoHeight) 전체를 담는다(0px crop, 여백 0).
+   * v6: 촬영 탭 비율 선택이 없어져 항상 원본 비율 그대로다. */
+  function frameCanvas(source, maxLong = 1920, mirror = false) {
     const vw = source.videoWidth || source.width || 0;
     const vh = source.videoHeight || source.height || 0;
     if (!vw || !vh) return null;
     const long = Math.max(1, Math.round(Math.min(maxLong, Math.max(vw, vh))));
-    let outW, outH;
-    if (aspectMode === '9:16' || aspectMode === '16:9') {
-      const tr = aspectMode === '9:16' ? 9 / 16 : 16 / 9;
-      if (tr < 1) { outH = long; outW = Math.max(1, Math.round(outH * tr)); }
-      else { outW = long; outH = Math.max(1, Math.round(outW / tr)); }
-    } else {
-      const scale = long / Math.max(vw, vh);
-      outW = Math.max(1, Math.round(vw * scale));
-      outH = Math.max(1, Math.round(vh * scale));
-    }
+    const scale = long / Math.max(vw, vh);
+    const outW = Math.max(1, Math.round(vw * scale));
+    const outH = Math.max(1, Math.round(vh * scale));
     const canvas = document.createElement('canvas');
     canvas.width = outW; canvas.height = outH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     if (!drawContainFrame(ctx, source, outW, outH, mirror)) return null;
     return { canvas, width: outW, height: outH };
-  }
-
-  /* 선택한 비율에 맞는 목표 녹화 크기 */
-  const REC_SIZE = { '9:16': { w: 720, h: 1280 }, '16:9': { w: 1280, h: 720 } };
-
-  /* 카메라 원본 프레임이 선택한 비율과 같은 방향·같은 비율이면 캔버스를 거치지 않고 원본 스트림을 그대로 녹화 */
-  function streamMatchesAspect(video, aspect) {
-    const vw = video.videoWidth || 0, vh = video.videoHeight || 0;
-    if (!vw || !vh) return false;
-    const tr = aspect === '9:16' ? 9 / 16 : 16 / 9;
-    const portrait = vh > vw;
-    if (aspect === '9:16' ? !portrait : portrait) return false;
-    return Math.abs(vw / vh - tr) / tr < 0.035;
   }
 
   function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.85) {
@@ -592,27 +555,22 @@
     if (!stream || !stream.active) return;
     try {
       const mime = pickMime();
-      const mode = state.aspectMode;
       const facing = state.facing;
       const video = $('#camVideo');
       const mirror = facing === 'user';
       const vw = video.videoWidth || 0, vh = video.videoHeight || 0;
       if (!vw || !vh) { toast('카메라 화면이 아직 준비 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
 
-      /* v4 녹화 스트림 고르기:
-       * - 기본 '원본'(native): 실제 카메라 프레임(videoWidth×videoHeight) 그대로 저장.
-       *   · 후면: 네이티브 MediaStream 을 그대로 녹화 — 재인코딩 0, 크롭 0, 여백 0, 원화질.
+      /* v6 녹화 스트림: 항상 카메라 원본 프레임(videoWidth×videoHeight) 그대로 저장(크롭 0·여백 0).
+       *   · 후면: 네이티브 MediaStream 을 그대로 녹화 — 재인코딩 0, 원화질.
        *   · 전면: 실제 videoWidth×videoHeight 크기 캔버스에 좌우반전만 — 크롭 0, 여백 0.
-       * - '9:16' / '16:9' 명시 선택: 그 비율 크기(720×1280 / 1280×720) 캔버스에 contain 으로 담는다.
-       *   (카메라 원본이 이미 그 비율이면 후면은 원본 스트림 그대로)
        */
-      const explicit = mode === '9:16' || mode === '16:9';
-      const aspect = explicit ? mode : aspectLabel(vw, vh);
-      const size = explicit ? (REC_SIZE[mode] || REC_SIZE['9:16']) : { w: vw, h: vh };
+      const aspect = aspectLabel(vw, vh);
+      const size = { w: vw, h: vh };
 
       let recStream = stream;
       let canvas = null;
-      const needCanvas = mirror || (explicit && !streamMatchesAspect(video, mode));
+      const needCanvas = mirror;
       if (needCanvas) {
         try {
           if (typeof document.createElement('canvas').captureStream !== 'function') throw new Error('canvas.captureStream unavailable');
@@ -662,7 +620,7 @@
       state.recMime = rec.mimeType || mime || 'video/webm';
       state.recDuration = state.duration;
       state.recAspect = aspect;
-      state.recAspectMode = mode;
+      state.recAspectMode = 'native';
       state.recWidth = recStream === stream ? vw : size.w;
       state.recHeight = recStream === stream ? vh : size.h;
       state.recFacing = facing;
@@ -733,7 +691,7 @@
     const video = $('#camVideo');
     const at = Math.round(performance.now() - state.recStart);
     /* 자동 사진은 실제 프레임 비율 그대로(원본 모드) — 크롭 0, 여백 0 */
-    const res = frameCanvas(video, state.recAspectMode, 1920, state.recFacing === 'user');
+    const res = frameCanvas(video, 1920, state.recFacing === 'user');
     if (!res) return;
     const task = canvasToBlob(res.canvas, 'image/jpeg', 0.92).then((blob) => {
       if (blob) state.recPhotos.push({ blob, label, text, at, width: res.width, height: res.height });
@@ -788,7 +746,7 @@
       if (!blob.size) throw new Error('empty recording');
       const photos = state.recPhotos.slice().sort((a, b) => a.at - b.at);
       let thumb = null;
-      const res = frameCanvas($('#camVideo'), state.recAspectMode, 360, state.recFacing === 'user');
+      const res = frameCanvas($('#camVideo'), 360, state.recFacing === 'user');
       if (res) thumb = await canvasToBlob(res.canvas, 'image/jpeg', 0.72);
       const draft = {
         id: makeId(),
@@ -930,7 +888,7 @@
     if (!dur || !isFinite(dur)) dur = 3;
     const aspect = aspectLabel(probe.videoWidth, probe.videoHeight);
     let thumb = null;
-    const res = frameCanvas(probe, aspect, 360);
+    const res = frameCanvas(probe, 360);
     if (res) thumb = await canvasToBlob(res.canvas, 'image/jpeg', 0.72);
     URL.revokeObjectURL(url);
     const mime = file.type || (/\.mp4$/i.test(file.name || '') ? 'video/mp4' : 'video/webm');
@@ -1742,13 +1700,88 @@
   }
 
   /* =========================================================
+   *  뒤로가기 두 번으로 종료 (v6)
+   *  - 메인(촬영) 화면에서는 history 센티널 한 칸을 항상 쌓아 둔다.
+   *  - 뒤로가기(popstate)로 센티널이 빠지면:
+   *      1) 열린 시트·라이트박스·재생/내보내기 패널이 있으면 그것만 닫고 센티널 재무장
+   *      2) 다른 탭(보관함·이어붙이기)에 있으면 촬영 탭으로 돌아가고 센티널 재무장
+   *      3) 이미 메인 촬영 화면이면 — 2초 안의 두 번째 뒤로가기만 종료 허용,
+   *         그 외에는 센티널을 다시 쌓고 `한 번 더 누르면 종료됩니다` 토스트
+   *  - 탭 전환·시트 열기는 history 를 건드리지 않는다(일반 동작 그대로).
+   * ========================================================= */
+  const BACK_EXIT_WINDOW = 2000;
+  let backLastAt = 0;
+  let backExiting = false;
+  let gestureArmed = false;
+
+  const layerOpen = (sel) => { const el = $(sel); return !!el && !el.hidden; };
+  const rootSentinelArmed = () => !!(history.state && history.state.dayclipRoot);
+  function armRootSentinel() {
+    if (rootSentinelArmed()) return;
+    try { history.pushState({ dayclipRoot: true, gesture: gestureArmed }, ''); } catch (_) {}
+  }
+
+  /* 크롬 계열의 history manipulation intervention 은 ‘사용자 제스처 없이 쌓은 pushState 항목’을
+   * 뒤로가기에서 건너뛸 수 있다. 첫 터치/키 입력 때 제스처 표시가 붙은 센티널을 한 겹 더 쌓아 둔다.
+   * 이미 제스처 센티널이면 다시 쌓지 않아, 새로고침을 반복해도 history 가 늘지 않는다. */
+  function onFirstGesture() {
+    if (gestureArmed && rootSentinelArmed()) return;
+    gestureArmed = true;
+    window.removeEventListener('pointerdown', onFirstGesture);
+    window.removeEventListener('keydown', onFirstGesture);
+    try { history.pushState({ dayclipRoot: true, gesture: true }, ''); } catch (_) {}
+  }
+
+  /* 맨 위에 떠 있는 것 하나만 닫는다 — 닫았으면 true */
+  function closeTopLayer() {
+    if (layerOpen('#lightbox')) { closeLightbox(); return true; }
+    if (layerOpen('#daySheet')) { closeDaySheet(); return true; }
+    if (layerOpen('#previewSheet')) { closePreview(true); return true; }
+    if (state.tab === 'stitch') {
+      if (layerOpen('#stitchPlayer')) {
+        stopStitchPlayback();
+        if (state.stitchClips.length) $('#stitchPlayBtn').textContent = '▶ 이어보기';
+        return true;
+      }
+      if (layerOpen('#exportPanel')) {
+        if (exp.running) cancelExport(); else resetExportPanel();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function onBackPopState() {
+    if (backExiting) return;
+    if (closeTopLayer()) { backLastAt = 0; armRootSentinel(); return; }
+    if (state.tab !== 'capture') { backLastAt = 0; switchTab('capture'); armRootSentinel(); return; }
+
+    const now = Date.now();
+    const recBlocked = state.recording || state.recPending;
+    if (!recBlocked && backLastAt && now - backLastAt <= BACK_EXIT_WINDOW) {
+      /* 두 번째 뒤로가기 — 종료 허용: 센티널을 다시 쌓지 않고 한 칸 더 나간다 */
+      backLastAt = 0;
+      backExiting = true;
+      try { history.back(); } catch (_) {}
+      /* 뒤로 갈 항목이 없어 페이지가 떠나지 못했다면 잠시 뒤 다시 무장 */
+      setTimeout(() => {
+        if (backExiting && !document.hidden) { backExiting = false; armRootSentinel(); }
+      }, 400);
+      return;
+    }
+    backLastAt = now;
+    armRootSentinel();
+    toast('한 번 더 누르면 종료됩니다', BACK_EXIT_WINDOW);
+  }
+
+  /* =========================================================
    *  초기화
    * ========================================================= */
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
     const ok = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!ok) return;
-    /* 구 SW 캐시에 걸린 브라우저가 새 SW(v5)로 바로 넘어오도록:
+    /* 구 SW 캐시에 걸린 브라우저가 새 SW(v6)로 바로 넘어오도록:
      * 새 SW 가 제어권을 가져가면(controllerchange) 한 번만 새로고침한다. */
     const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;
@@ -1778,11 +1811,7 @@
       store.set('dayclip.dur', String(state.duration));
       updateCaptureLabels();
     });
-    $('#aspectSeg').addEventListener('click', (e) => {
-      const b = e.target.closest('button[data-aspect]');
-      if (!b) return;
-      setAspect(b.dataset.aspect);
-    });
+    /* v6: 촬영 탭 비율 버튼(#aspectSeg)은 제거됐다 — 합본 비율은 이어붙이기 탭(#reelAspectSeg)에서만 고른다 */
     $('#photoOpt').addEventListener('change', (e) => {
       if (!PHOTO_LABELS[e.target.value]) return;
       state.photoOpt = e.target.value;
@@ -1933,6 +1962,18 @@
     $('#rangeEnd').value = localDateStr();
     updateCaptureLabels();
     updateRecUI();
+
+    /* 뒤로가기 두 번으로 종료: 센티널 무장 + popstate/pageshow 처리 */
+    window.addEventListener('popstate', onBackPopState);
+    window.addEventListener('pageshow', (e) => {
+      if (!e.persisted) return;
+      backExiting = false; backLastAt = 0; armRootSentinel();
+    });
+    gestureArmed = !!(history.state && history.state.gesture);
+    armRootSentinel();
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
+    window.addEventListener('keydown', onFirstGesture);
+
     registerSW();
     startCamera();
   }

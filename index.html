@@ -60,7 +60,7 @@
           </div>
 
           <div class="stage-bottom">
-            <span id="stageHint" class="chip">3초 · v5</span>
+            <span id="stageHint" class="chip">3초 · v6</span>
           </div>
         </div>
       </div>
@@ -74,12 +74,8 @@
           <button type="button" role="radio" aria-checked="false" data-dur="5">5초</button>
         </div>
 
+        <!-- v6: 촬영 비율 버튼 제거 — 촬영은 항상 카메라 원본(폰 방향) 그대로. 비율 선택은 이어붙이기 탭에만 -->
         <div class="row2">
-          <div class="seg compact" id="aspectSeg" role="radiogroup" aria-label="화면 비율 (원본 자동 기본)">
-            <button type="button" role="radio" aria-checked="true" data-aspect="native" title="카메라 원본 비율 그대로 (자동)">원본</button>
-            <button type="button" role="radio" aria-checked="false" data-aspect="9:16">9:16</button>
-            <button type="button" role="radio" aria-checked="false" data-aspect="16:9">16:9</button>
-          </div>
           <label class="photo-select">
             <span>자동 사진</span>
             <select id="photoOpt" aria-label="자동 사진 캡처">
