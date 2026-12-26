@@ -26,7 +26,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const makeId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
   const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const APP_VERSION = 'v9';
+  const APP_VERSION = 'v10';
 
   const store = {
     get(k, fb) { try { const v = localStorage.getItem(k); return v == null ? fb : v; } catch (_) { return fb; } },
@@ -1197,24 +1197,51 @@
     const has = clips.length > 0;
     $('#stitchEmpty').hidden = has;
     if (has) {
+      /* v10: 날짜(YYYY-MM-DD)별 섹션으로 묶는다. getClipsInRange 는 date·createdAt 오름차순이라
+       * 날짜 그룹도 오름차순(12.25 → 12.26), 그룹 안 클립도 시간순 그대로다. */
+      const byDate = new Map();
+      for (const c of clips.slice(0, 120)) {
+        let g = byDate.get(c.date);
+        if (!g) { g = []; byDate.set(c.date, g); }
+        g.push(c);
+      }
       const frag = document.createDocumentFragment();
-      clips.slice(0, 120).forEach((c, i) => {
-        const item = h('button', {
-          type: 'button', class: 'strip-item', 'data-id': c.id, 'aria-pressed': 'false',
-          'aria-label': `${fmtCaption(c.date)} ${i + 1}번째 클립, 선택 또는 해제`,
-          title: `${fmtCaption(c.date)} · ${fmtSecShort(clipSeconds(c))}`,
+      for (const [date, dayClips] of byDate) {
+        const wd = WEEKDAYS[parseDate(date).getDay()] || '';
+        const row = h('div', { class: 'stitch-day-row' });
+        dayClips.forEach((c, i) => {
+          const sec = fmtSecShort(clipSeconds(c));
+          const item = h('button', {
+            type: 'button', class: 'strip-item', 'data-id': c.id, 'aria-pressed': 'false',
+            'aria-label': `${fmtCaption(c.date)} ${i + 1}번째 클립, ${sec}, 선택 또는 해제`,
+            title: `${fmtCaption(c.date)} · ${sec}`,
+          });
+          if (c.thumb) {
+            const u = URL.createObjectURL(c.thumb);
+            state.stitchStripUrls.push(u);
+            item.append(h('img', { src: u, alt: '' }));
+          } else {
+            item.append(h('div', { class: 'ph', text: '▶' }));
+          }
+          /* 날짜는 그룹 헤더가 보여 주므로 카드 하단에는 클립 길이를 표시한다 */
+          item.append(h('span', { class: 'strip-date', text: sec }));
+          item.append(h('i', { class: 'strip-check', 'aria-hidden': 'true' }));
+          row.append(item);
         });
-        if (c.thumb) {
-          const u = URL.createObjectURL(c.thumb);
-          state.stitchStripUrls.push(u);
-          item.append(h('img', { src: u, alt: '' }));
-        } else {
-          item.append(h('div', { class: 'ph', text: '▶' }));
-        }
-        item.append(h('span', { class: 'strip-date', text: c.date.slice(5).replace('-', '.') }));
-        item.append(h('i', { class: 'strip-check', 'aria-hidden': 'true' }));
-        frag.append(item);
-      });
+        const head = h('button', {
+          type: 'button', class: 'stitch-day-head', 'data-date': date, 'aria-pressed': 'false',
+        },
+          h('span', { class: 'stitch-day-title' },
+            fmtCaption(date.slice(5)),
+            ' ',
+            h('span', { class: 'stitch-day-wd', text: `(${wd})` })
+          ),
+          h('span', { class: 'stitch-day-badge' })
+        );
+        frag.append(h('section', {
+          class: 'stitch-day', 'data-date': date, 'aria-label': fmtDateKR(date),
+        }, head, row));
+      }
       $('#stitchStrip').replaceChildren(frag);
     }
     updateStitchSelectionUI();
@@ -1242,6 +1269,28 @@
       el.classList.toggle('selected', on);
       el.setAttribute('aria-pressed', String(on));
     });
+    /* v10: 날짜 그룹 헤더 — 그 날의 선택 수·선택 길이 배지, 다 골랐으면 ✓ 표시 */
+    const dayStats = new Map();
+    for (const c of clips) {
+      let g = dayStats.get(c.date);
+      if (!g) { g = { all: 0, on: 0, sec: 0 }; dayStats.set(c.date, g); }
+      g.all += 1;
+      if (state.stitchSelectedIds.has(c.id)) { g.on += 1; g.sec += clipSeconds(c); }
+    }
+    $$('#stitchStrip .stitch-day').forEach((sec) => {
+      const date = sec.dataset.date;
+      const g = dayStats.get(date) || { all: 0, on: 0, sec: 0 };
+      const allOn = g.all > 0 && g.on === g.all;
+      sec.classList.toggle('all-selected', allOn);
+      sec.classList.toggle('none-selected', g.on === 0);
+      const badge = sec.querySelector('.stitch-day-badge');
+      if (badge) badge.textContent = `${allOn ? '✓ ' : ''}${g.on}/${g.all} · ${fmtSecShort(g.sec)}`;
+      const head = sec.querySelector('.stitch-day-head');
+      if (head) {
+        head.setAttribute('aria-pressed', String(allOn));
+        head.setAttribute('aria-label', `${fmtDateKR(date)} ${g.all}개 클립, ${allOn ? '전체 해제' : '전체 선택'}`);
+      }
+    });
     $('#stitchSelectAll').disabled = !has;
     $('#stitchSelectNone').disabled = !has || selected.length === 0;
     $('#stitchSelectDaily').disabled = !has;
@@ -1266,6 +1315,20 @@
     if (state.stitchSelectedIds.has(id)) state.stitchSelectedIds.delete(id);
     else state.stitchSelectedIds.add(id);
     afterStitchSelectionChange();
+  }
+
+  /* v10: 날짜 그룹 헤더 탭 — 그 날이 모두 선택돼 있으면 전체 해제, 아니면 전체 선택 */
+  function toggleStitchDate(date) {
+    if (exp.running) return;
+    const dayClips = state.stitchClips.filter((c) => c.date === date);
+    if (!dayClips.length) return;
+    const allOn = dayClips.every((c) => state.stitchSelectedIds.has(c.id));
+    const next = new Set(state.stitchSelectedIds);
+    for (const c of dayClips) {
+      if (allOn) next.delete(c.id);
+      else next.add(c.id);
+    }
+    setStitchSelection(next);
   }
 
   function selectAllStitch() {
@@ -1989,6 +2052,8 @@
 
     /* 이어붙이기 — 클립 선택 (v5) */
     $('#stitchStrip').addEventListener('click', (e) => {
+      const head = e.target.closest('.stitch-day-head[data-date]');
+      if (head) { toggleStitchDate(head.dataset.date); return; }
       const item = e.target.closest('.strip-item[data-id]');
       if (item) toggleStitchClip(item.dataset.id);
     });

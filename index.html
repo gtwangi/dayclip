@@ -60,7 +60,7 @@
           </div>
 
           <div class="stage-bottom">
-            <span id="stageHint" class="chip">3초 · v9</span>
+            <span id="stageHint" class="chip">3초 · v10</span>
           </div>
         </div>
       </div>
@@ -173,12 +173,15 @@
           <button id="stitchSelectNone" class="btn tiny" type="button">전체 해제</button>
           <button id="stitchSelectDaily" class="btn tiny" type="button" title="날짜마다 가장 최근 클립 1개만 선택">날짜별 1개씩</button>
         </div>
-        <div id="stitchStrip" class="stitch-strip" role="group" aria-label="기간 내 클립 — 눌러서 선택/해제"></div>
 
+        <!-- v10: 합본 버튼은 날짜 그룹 목록 위에 두어 그룹이 늘어나도 항상 보이게 -->
         <div class="stitch-actions">
           <button id="stitchPlayBtn" class="btn primary" type="button">▶ 이어보기</button>
           <button id="exportBtn" class="btn" type="button">합본 영상 저장</button>
         </div>
+
+        <!-- v10: 날짜별 그룹 섹션 — 각 헤더를 누르면 그 날 전체 선택/해제 -->
+        <div id="stitchStrip" class="stitch-strip" role="group" aria-label="날짜별 클립 — 헤더를 누르면 그 날 전체 선택/해제, 썸네일을 누르면 개별 선택/해제"></div>
 
         <div id="stitchEmpty" class="empty" hidden>이 기간에는 저장된 영상이 없어요.<br>촬영 탭에서 3초를 먼저 남겨 보세요.</div>
       </div>

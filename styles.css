@@ -408,8 +408,43 @@ svg { display: block; }
 .stitch-summary { margin: 2px 0 0; font-size: 13px; font-weight: 700; color: var(--ink); }
 .stitch-batch { display: flex; gap: 6px; }
 .stitch-batch .btn { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 0 6px; font-size: 12px; border-radius: 12px; }
-.stitch-strip { display: flex; gap: 6px; overflow-x: auto; padding: 3px 3px 5px; min-height: 4px; scrollbar-width: none; }
-.stitch-strip::-webkit-scrollbar { display: none; }
+/* v10: 이어붙이기 클립 목록을 날짜별 섹션으로 묶는다 */
+.stitch-strip { display: flex; flex-direction: column; gap: 8px; min-height: 4px; }
+.stitch-day {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 5px 8px 7px;
+  border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface);
+}
+.stitch-day-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 34px; padding: 2px 4px;
+  border: 0; border-radius: 10px; background: transparent;
+  color: var(--ink); text-align: left;
+  -webkit-appearance: none; appearance: none;
+}
+.stitch-day-head:active { background: var(--surface-2); }
+.stitch-day-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stitch-day-title {
+  font-size: 14px; font-weight: 800; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.stitch-day-wd { font-size: 12px; font-weight: 700; color: var(--muted); }
+.stitch-day-badge {
+  flex: 0 0 auto; padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg);
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.stitch-day.all-selected .stitch-day-badge {
+  background: var(--accent-soft); border-color: transparent; color: var(--accent-strong);
+}
+.stitch-day.none-selected .stitch-day-title { color: var(--muted); }
+.stitch-day-row {
+  display: grid; grid-template-columns: repeat(auto-fill, 52px);
+  gap: 6px; padding: 1px 2px 2px;
+  justify-content: start;
+}
 .strip-item {
   position: relative; flex: 0 0 auto;
   width: 52px; height: 76px;
@@ -718,6 +753,13 @@ svg { display: block; }
   #tab-stitch .seg button { min-height: 36px; }
   #tab-stitch .stitch-opts .switch { min-height: 36px; }
   #tab-stitch .stitch-batch .btn { min-height: 34px; }
+  #tab-stitch .stitch-strip { gap: 5px; }
+  #tab-stitch .stitch-day { padding: 3px 6px 5px; gap: 2px; border-radius: 12px; }
+  #tab-stitch .stitch-day-head { min-height: 28px; padding: 1px 3px; }
+  #tab-stitch .stitch-day-title { font-size: 12px; }
+  #tab-stitch .stitch-day-wd { font-size: 10px; }
+  #tab-stitch .stitch-day-badge { font-size: 10px; padding: 2px 7px; }
+  #tab-stitch .stitch-day-row { grid-template-columns: repeat(auto-fill, 42px); gap: 5px; }
   #tab-stitch .strip-item { width: 42px; height: 58px; }
   #tab-stitch .stitch-actions .btn { min-height: 40px; }
   .reel-stage.ar-portrait { height: min(46dvh, 300px); }
@@ -731,6 +773,12 @@ svg { display: block; }
   #tab-calendar .cal-head h2 { font-size: 18px; }
   #tab-calendar .icon-btn { width: 44px; height: 44px; }
   #tab-stitch .strip-item { width: 52px; height: 76px; }
+  #tab-stitch .stitch-day-row { grid-template-columns: repeat(auto-fill, 52px); gap: 6px; }
+  #tab-stitch .stitch-day-title { font-size: 14px; }
+  #tab-stitch .stitch-day-wd { font-size: 12px; }
+  #tab-stitch .stitch-day-badge { font-size: 11px; padding: 3px 8px; }
+  #tab-stitch .stitch-day-head { min-height: 34px; }
+  #tab-stitch .stitch-day { padding: 5px 8px 7px; gap: 4px; border-radius: 16px; }
   .reel-stage.ar-portrait { height: min(46dvh, 360px); }
   #captureControls { gap: 12px; }
   #captureControls .seg button { min-height: 44px; font-size: 14px; }
